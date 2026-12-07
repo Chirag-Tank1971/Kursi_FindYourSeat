@@ -57,7 +57,9 @@ describe('health endpoints', () => {
 
     const res = await request(createApp({ ...deps, redis: deadRedis })).get('/health/ready');
     expect(res.status).toBe(503);
-    expect(res.body.checks.redis.ok).toBe(false);
+    expect(res.body.checks.redis).toMatchObject({ ok: false, error: 'unreachable' });
+    // The raw driver error (which may contain host/port details) must not leak.
+    expect(JSON.stringify(res.body)).not.toContain('127.0.0.1');
   });
 
   it('echoes a valid incoming x-request-id so logs can be correlated across services', async () => {

@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
+import type { Logger } from '../../infra/logger';
 
 interface CheckResult {
   ok: boolean;
   latencyMs: number;
-  error?: string;
+  error?: 'timeout' | 'unreachable';
 }
 
 const CHECK_TIMEOUT_MS = 1_000;
@@ -26,10 +27,10 @@ export function healthRouter(deps: { db: Pool; redis: Redis }): Router {
     res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) });
   });
 
-  router.get('/health/ready', async (_req, res) => {
+  router.get('/health/ready', async (req, res) => {
     const [postgres, redis] = await Promise.all([
-      runCheck(() => deps.db.query('SELECT 1')),
-      runCheck(() => deps.redis.ping()),
+      runCheck('postgres', () => deps.db.query('SELECT 1'), req.log),
+      runCheck('redis', () => deps.redis.ping(), req.log),
     ]);
     const ok = postgres.ok && redis.ok;
     res.status(ok ? 200 : 503).json({
@@ -41,19 +42,33 @@ export function healthRouter(deps: { db: Pool; redis: Redis }): Router {
   return router;
 }
 
-async function runCheck(check: () => Promise<unknown>): Promise<CheckResult> {
+class CheckTimeoutError extends Error {}
+
+/**
+ * The response only says WHAT failed ('timeout' | 'unreachable'), never the raw
+ * driver error: those can contain hostnames, ports, usernames or database
+ * names, which help an attacker map the internal network. The full error goes
+ * to the server log instead.
+ */
+async function runCheck(
+  name: string,
+  check: () => Promise<unknown>,
+  log: Logger,
+): Promise<CheckResult> {
   const started = performance.now();
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
       check(),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), CHECK_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new CheckTimeoutError()), CHECK_TIMEOUT_MS);
       }),
     ]);
     return { ok: true, latencyMs: elapsed(started) };
   } catch (err) {
-    return { ok: false, latencyMs: elapsed(started), error: (err as Error).message || 'failed' };
+    log.warn({ err, dependency: name }, 'readiness check failed');
+    const error = err instanceof CheckTimeoutError ? 'timeout' : 'unreachable';
+    return { ok: false, latencyMs: elapsed(started), error };
   } finally {
     clearTimeout(timer);
   }
