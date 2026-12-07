@@ -129,10 +129,15 @@ Short record of important choices: what we chose, the alternatives, and why.
   policies closes that API. The backend owns the tables, so it bypasses RLS and keeps full access.
   A test fails if any table is created without RLS.
 
-## D27: Tests run on local Postgres, never on Supabase
-- **Why:** tests wipe tables before each run; over the internet they are also slow and flaky.
-  CI uses its own Postgres container. Load tests (Phase 7) also run locally, so the numbers measure the system,
-  not the network or a free-tier limit.
+## D27: Tests run on Supabase in their own schema (`kursi_test`)
+- **Chosen by the project owner:** no local database at all. (Originally: tests on local Postgres.)
+- **How it stays safe:** tests wipe tables, so they use the separate schema `kursi_test` (set by `search_path`).
+  Development data lives in `public`. The test setup refuses to run if the test schema is `public`.
+- **Cost:** ~150 ms per query round trip to the Seoul region, so the suite is slower than on a local DB.
+- CI still uses its own throwaway Postgres container.
+- **Load tests (Phase 7)** will not run against free-tier Supabase: they would measure the network and the
+  free-tier limits, not the system. That needs a decision when we get there (e.g. a temporary local or Docker
+  Postgres just for benchmarks).
 
 ## D28: Hosting: Render (API) + Vercel (frontend) + Supabase (Postgres) + Render Key Value or Upstash (Redis)
 - **Free-tier caveat:** Render free services sleep when idle, and background workers are a paid feature.
@@ -147,3 +152,18 @@ Short record of important choices: what we chose, the alternatives, and why.
   having its own lockfile, config and `.env` keeps the boundaries obvious. The cost: the frontend can't import
   backend types directly. API types will be shared via the API's response shapes (and could later be generated
   from an OpenAPI spec).
+
+## D30: Session settings applied with `SET` on connect, not as connection parameters
+- **Found by a test:** Supabase's pooler (Supavisor) silently drops every connection startup parameter except
+  `search_path`. Our `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` were
+  simply not being applied (the server default is a 2-minute statement timeout and no lock timeout).
+- **Fix:** one `SET ...` batch when each new pooled connection opens. It works through any session-mode pooler.
+  Cost: one round trip per new connection; connections are reused.
+- `test/integration/db-session.test.ts` asserts the settings really apply, so a future driver or pooler change
+  cannot silently remove them.
+
+## D31: The app refuses a remote database URL without SSL
+- **Found while connecting:** the Supabase pooler accepts unencrypted connections, which would send the database
+  password in plain text. Config validation now rejects any non-local `DATABASE_URL` without `sslmode`.
+- Development uses `sslmode=no-verify` (encrypted, certificate not verified: Supabase uses its own CA).
+  Production (Phase 10) will use `verify-full` with Supabase's CA certificate.

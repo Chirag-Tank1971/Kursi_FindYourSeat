@@ -13,14 +13,18 @@ describe('row level security', () => {
   afterAll(() => deps.close());
 
   it('is enabled on every application table', async () => {
-    const { rows } = await deps.db.query<{ table_name: string }>(
-      `SELECT c.relname AS table_name
+    const { rows } = await deps.db.query<{ table_name: string; rls: boolean }>(
+      `SELECT c.relname AS table_name, c.relrowsecurity AS rls
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = 'public'
+       WHERE n.nspname = current_schema()
          AND c.relkind = 'r'
-         AND NOT c.relrowsecurity`,
+       ORDER BY 1`,
     );
-    expect(rows.map((r) => r.table_name)).toEqual([]);
+    // Guard against a vacuous pass on an empty schema.
+    expect(rows.map((r) => r.table_name)).toEqual(
+      expect.arrayContaining(['events', 'seats', 'pgmigrations']),
+    );
+    expect(rows.filter((r) => !r.rls).map((r) => r.table_name)).toEqual([]);
   });
 });

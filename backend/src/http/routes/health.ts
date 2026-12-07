@@ -9,7 +9,10 @@ interface CheckResult {
   error?: 'timeout' | 'unreachable';
 }
 
-const CHECK_TIMEOUT_MS = 1_000;
+// A fresh connection to a remote database (TLS handshake + session SETs) can
+// take over a second; warm ones take ~150 ms. Still short enough that a hung
+// dependency is reported quickly.
+const CHECK_TIMEOUT_MS = 3_000;
 
 /**
  * Two different questions, two endpoints (the Kubernetes convention):

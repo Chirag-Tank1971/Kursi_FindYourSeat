@@ -20,29 +20,18 @@ Run every command from inside that folder.
 
 ## Backend: local setup (no Docker)
 
-Requirements: Node 22, pnpm 10, PostgreSQL (local, for tests), [Memurai](https://www.memurai.com/)
-(Redis-compatible, for Windows), and a [Supabase](https://supabase.com/) project (dev database).
+Requirements: Node 22, pnpm 10, [Memurai](https://www.memurai.com/) (Redis-compatible, for
+Windows: `winget install Memurai.MemuraiDeveloper` from an **admin** terminal), and a
+[Supabase](https://supabase.com/) project.
 
 ```bash
 cd backend
 pnpm install
-cp .env.example .env     # then set DATABASE_URL to your Supabase "Session pooler" string
-```
-
-Test database (local Postgres). Run once as a superuser in psql or pgAdmin:
-
-```sql
-CREATE ROLE kursi LOGIN PASSWORD 'kursi';
-CREATE DATABASE kursi_test OWNER kursi;
-```
-
-Then:
-
-```bash
-pnpm db:migrate && pnpm db:seed   # schema + demo data on Supabase
+cp .env.example .env     # set DATABASE_URL to your Supabase "Session pooler" string + ?sslmode=no-verify
+pnpm db:migrate && pnpm db:seed   # schema + demo data (schema `public`)
 pnpm dev                          # API with hot reload on :3000
 curl localhost:3000/health/ready  # {"status":"ok", ...}
-pnpm test                         # unit + integration tests (local Postgres + Memurai)
+pnpm test                         # tests use their own schema `kursi_test` on the same database
 pnpm lint && pnpm typecheck
 ```
 

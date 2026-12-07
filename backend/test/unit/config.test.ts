@@ -9,7 +9,8 @@ describe('loadConfig', () => {
   it('applies defaults for optional settings', () => {
     const config = loadConfig(valid);
     expect(config.PORT).toBe(3000);
-    expect(config.DB_POOL_MAX).toBe(20);
+    expect(config.DB_POOL_MAX).toBe(10);
+    expect(config.DB_SCHEMA).toBe('public');
     expect(config.NODE_ENV).toBe('development');
   });
 
@@ -23,5 +24,39 @@ describe('loadConfig', () => {
 
   it('rejects a database url with the wrong protocol', () => {
     expect(() => loadConfig({ ...valid, DATABASE_URL: 'mysql://x' })).toThrow(/DATABASE_URL/);
+  });
+
+  describe('SSL guard for remote databases', () => {
+    const remote = 'postgres://u:p@aws-0-x.pooler.supabase.com:5432/postgres';
+
+    it('rejects a remote database without sslmode (password would travel in plain text)', () => {
+      expect(() => loadConfig({ ...valid, DATABASE_URL: remote })).toThrow(/must use SSL/);
+    });
+
+    it('rejects sslmode=disable for a remote database', () => {
+      expect(() => loadConfig({ ...valid, DATABASE_URL: `${remote}?sslmode=disable` })).toThrow(
+        /must use SSL/,
+      );
+    });
+
+    it('accepts a remote database with sslmode set', () => {
+      expect(() =>
+        loadConfig({ ...valid, DATABASE_URL: `${remote}?sslmode=no-verify` }),
+      ).not.toThrow();
+    });
+
+    it('allows plain connections to local and Docker-network databases', () => {
+      for (const host of ['localhost', '127.0.0.1', 'postgres']) {
+        expect(() =>
+          loadConfig({ ...valid, DATABASE_URL: `postgres://u:p@${host}:5432/db` }),
+        ).not.toThrow();
+      }
+    });
+  });
+
+  it('rejects a schema name that is not a plain identifier (it is embedded in SQL)', () => {
+    expect(() => loadConfig({ ...valid, DB_SCHEMA: 'public; DROP TABLE seats' })).toThrow(
+      /DB_SCHEMA/,
+    );
   });
 });
