@@ -1,0 +1,8 @@
+packages:
+  - backend
+
+# pnpm 10 blocks dependency install scripts by default (supply-chain safety).
+# Only these packages may run them: they download native binaries.
+onlyBuiltDependencies:
+  - '@swc/core'
+  - esbuild

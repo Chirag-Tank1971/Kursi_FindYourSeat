@@ -1,0 +1,109 @@
+# Decisions Log
+
+Short record of important choices: what we chose, the alternatives, and why.
+
+## D1: Postgres is the source of truth; Redis is a fast filter
+- **Alternatives:** Redis as the authority for holds; Postgres only.
+- **Why:** Redis can lose data (eviction, restart, failover). The partial unique index on
+  `booking_seats(event_id, seat_id) WHERE status='active'` makes double-selling impossible even if Redis is wiped.
+  Redis exists to reject losing requests cheaply, before they reach Postgres.
+
+## D2: Three hold strategies (A1 locks, A2 optimistic insert, B Redis Lua)
+- **Alternatives:** one Postgres approach only.
+- **Why:** pessimistic locks queue contenders (more latency, fewer wasted writes), while optimistic inserts fail fast
+  (less waiting, more aborted transactions). Benchmarking both against Redis shows the real tradeoff.
+
+## D3: `NOWAIT`/`FOR UPDATE` for chosen seats; `SKIP LOCKED` for queues
+- **Alternatives:** `SKIP LOCKED` for seat holds (as in the original spec).
+- **Why:** `SKIP LOCKED` means "give me any free row". That suits job queues (outbox, sweeper), not a user picking
+  specific seats. Locks are taken in `ORDER BY id` to prevent deadlocks.
+
+## D4: 2-minute hold, extended once to 8 minutes at payment
+- **Alternatives:** a fixed 10-minute hold; a fixed 2-minute hold.
+- **Why:** a short selection hold limits hoarding. Payment (OTP/UPI) needs more time, so the hold is extended
+  once, which avoids refunds for users who were simply slow.
+
+## D5: Payment failure does not expire the booking
+- **Alternatives:** expire the booking on `payment.failed` (original spec).
+- **Why:** Razorpay allows retries on the same order; a declined card is one attempt, not the end of the booking.
+
+## D6: Late payment re-confirms if the seats are still free, otherwise refunds
+- **Alternatives:** always refund.
+- **Why:** better for the user, and still safe: re-confirmation goes through the same unique index.
+
+## D7: Webhook dedupe insert happens inside the business transaction
+- **Alternatives:** dedupe insert first, process afterwards (original spec).
+- **Why:** if the process crashed between the two steps, the retry would be treated as a duplicate and the user would
+  have paid without getting a seat.
+
+## D8: Reconciler job in addition to webhooks
+- **Why:** webhooks can be lost. The reconciler polls the provider and feeds results into the same handler.
+
+## D9: Refunds go through the outbox
+- **Why:** an external API call can't take part in a database transaction. The refund intent is committed atomically and
+  then executed with retries; existing refunds are checked first, so a retry never refunds twice.
+
+## D10: Generic `idempotency_keys` table instead of a column on `bookings`
+- **Why:** it works for every endpoint, stores the response for replay, and detects in-flight duplicates (409) and
+  key reuse with a different body (422).
+
+## D11: Fake dev login (JWT)
+- **Alternatives:** full auth; no users.
+- **Why:** per-user limits, rate limits and the waiting room need an identity. Real auth is out of scope for this
+  project, and the fake login makes it easy for load tests to create thousands of users.
+
+## D12: First-come, first-served waiting room
+- **Alternatives:** randomised lottery for users who join before the sale opens.
+- **Why:** chosen by the project owner; simpler to reason about. A lottery can be added later.
+
+## D13: node-pg-migrate + raw `pg`
+- **Alternatives:** Prisma, TypeORM, Drizzle.
+- **Why:** the project is about locking and transactions; hand-written SQL keeps every lock explicit.
+
+## D14: API and worker share one package with two entrypoints
+- **Alternatives:** separate packages plus a shared library.
+- **Why:** one Docker image and no shared-package build step, while the two can still be scaled independently.
+
+## D15: Fail closed when Redis is unavailable (strategy B)
+- **Why:** silently falling back changes the system's behaviour under load. A clear 503 is honest and easy to observe.
+
+---
+
+## Phase 1
+
+## D16: TypeScript pinned to 5.9, not 7.x
+- **Alternatives:** TypeScript 7 (the new native compiler).
+- **Why:** typescript-eslint and ts tooling support `<6.1` only. A portfolio project should build on the
+  stable ecosystem; upgrading later is a one-line change.
+
+## D17: CommonJS backend; Jest with SWC
+- **Alternatives:** native ESM; ts-jest; Vitest.
+- **Why:** Jest's ESM support is still experimental, and the spec asks for Jest. SWC strips types very fast;
+  type errors are caught separately by `tsc --noEmit` in CI. ESM-only libraries still work through Node 22's
+  `require(esm)`.
+
+## D18: Migrations grow phase by phase
+- **Alternatives:** create the whole schema now.
+- **Why:** the migration history then shows how the schema evolved, which is how real teams work.
+  Phase 1 only has `events` and `seats`.
+
+## D19: Separate liveness and readiness endpoints
+- **Why:** `/health/live` failing means "restart me"; `/health/ready` failing means "stop sending me traffic".
+  Restarting a container because Postgres is down would not help, so they must be separate.
+
+## D20: Database-side timeouts on every connection
+- `statement_timeout` 5 s, `lock_timeout` 2 s, `idle_in_transaction_session_timeout` 10 s.
+- **Why:** during a spike, slow queries and stuck locks must fail fast instead of piling up. A forgotten open
+  transaction would otherwise hold seat locks forever.
+
+## D21: Migrations run as a one-shot container before the API starts
+- **Alternatives:** run migrations inside API startup.
+- **Why:** with 2+ API instances, both would race to migrate. One `migrate` job that the API waits for
+  (`service_completed_successfully`) is the standard pattern (like a Kubernetes init Job).
+
+## D22: Redis client uses `lazyConnect`
+- **Why:** found while fixing a test hang. An ioredis client closed while still connecting leaves timers
+  behind. Lazy clients only connect on first use, which the readiness check triggers at startup anyway.
+
+## D23: Docker Postgres on host port 5433
+- **Why:** many dev machines (including this one) already run a local Postgres on 5432. Configurable via `.env`.
