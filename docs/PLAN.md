@@ -50,18 +50,20 @@ Every feature below serves one of the four guarantees:
 | Load | k6 (run in a container on the compose network) | Avoids host networking noise |
 | Email | Mailpit in Docker | Real SMTP, viewable inbox |
 | Frontend | Next.js (App Router) + Tailwind | As specified |
-| Monorepo | pnpm workspaces | Fast, strict |
+| Repo layout | Two self-contained apps (`backend/`, `frontend/`), each with its own pnpm lockfile | Deployed separately (Render / Vercel); simple to understand |
 
 ---
 
 ## 3. Folder structure
 
-The API and the worker are **one package with two entrypoints**: same Docker image, different command.
-This is common in industry and avoids a shared-package build step.
+Frontend and backend are **separate, self-contained projects** in their own folders (own `package.json`,
+lockfile, lint config, `.env`). Inside the backend, the API and the worker are **one package with two
+entrypoints**: same Docker image, different command.
 
 ```
 kursi/
-├── backend/
+├── backend/                          # self-contained Node project → Render
+│   ├── package.json  pnpm-lock.yaml  .env.example  Dockerfile  eslint.config.mjs
 │   ├── src/
 │   │   ├── api.ts                    # entrypoint: HTTP server
 │   │   ├── worker.ts                 # entrypoint: BullMQ workers + repeatable jobs
@@ -93,7 +95,7 @@ kursi/
 │   └── test/
 │       ├── unit/
 │       └── integration/
-├── web/                              # Next.js
+├── frontend/                         # self-contained Next.js project → Vercel
 ├── infra/
 │   ├── nginx/nginx.conf
 │   ├── prometheus/prometheus.yml
@@ -102,9 +104,8 @@ kursi/
 ├── benchmarks/RESULTS.md
 ├── docs/PLAN.md
 ├── DECISIONS.md
-├── docker-compose.yml
-├── .env.example
-└── .github/workflows/ci.yml
+├── docker-compose.yml                # optional one-command stack
+└── .github/workflows/ci.yml          # one job per app
 ```
 
 ---

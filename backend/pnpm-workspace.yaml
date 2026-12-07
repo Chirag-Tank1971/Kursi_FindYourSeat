@@ -1,0 +1,11 @@
+# pnpm settings for this (single-package) project.
+
+# pnpm 10 blocks dependency install scripts by default (supply-chain safety).
+# Only these may run them: they set up native binaries.
+onlyBuiltDependencies:
+  - '@swc/core'
+  - esbuild
+
+# Ships prebuilt binaries; its install script is an unneeded fallback.
+ignoredBuiltDependencies:
+  - '@parcel/watcher'

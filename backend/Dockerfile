@@ -1,28 +1,29 @@
 # syntax=docker/dockerfile:1
-# Build context is the repository root (it needs the pnpm lockfile + workspace file).
+# Build context: the backend/ folder.
 
 # ---- base: Node + pnpm (via corepack, pinned by package.json "packageManager") ----
 FROM node:22-alpine AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable
-WORKDIR /repo
+WORKDIR /app
 
-# ---- build: install all deps, compile TS, then produce a pruned production bundle ----
+# ---- build: install all deps, compile TS, then drop dev dependencies ----
 FROM base AS build
 # Copy only manifests first so the dependency layer is cached until they change.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY backend/package.json backend/
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --filter backend...
-COPY backend/ backend/
-RUN pnpm --filter backend build
-# `pnpm deploy` copies the package with ONLY its production dependencies.
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm --filter backend deploy --prod --legacy /out
+COPY package.json pnpm-lock.yaml ./
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm build
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm prune --prod --ignore-scripts
 
 # ---- runtime: small image, no compiler, no dev deps, non-root user ----
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build --chown=node:node /out ./
+COPY --from=build --chown=node:node /app/package.json ./
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/migrations ./migrations
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

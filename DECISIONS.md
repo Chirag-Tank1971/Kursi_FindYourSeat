@@ -139,3 +139,11 @@ Short record of important choices: what we chose, the alternatives, and why.
   The hosted demo therefore runs the worker inside the API process (`RUN_WORKER_IN_API=true`), and the sweeper
   runs at startup. Correctness never depends on timing: expired holds are also released lazily whenever someone
   tries to book those seats.
+
+## D29: Frontend and backend as two self-contained projects (no monorepo workspace)
+- **Chosen by the project owner.** Replaces the pnpm-workspace layout from Phase 0.
+- **Alternatives:** pnpm workspace with shared tooling and a shared types package.
+- **Why:** each app deploys on its own platform (Render / Vercel, root directory = the app's folder), so each
+  having its own lockfile, config and `.env` keeps the boundaries obvious. The cost: the frontend can't import
+  backend types directly. API types will be shared via the API's response shapes (and could later be generated
+  from an OpenAPI spec).

@@ -3,5 +3,3 @@ dist
 coverage
 pnpm-lock.yaml
 *.sql
-docs/PLAN.md
-DECISIONS.md

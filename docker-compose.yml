@@ -1,12 +1,15 @@
 name: kursi
 
+# OPTIONAL: daily development runs without Docker (see README). This file lets
+# anyone start the whole stack with one command. All settings have defaults;
+# override them with a .env file next to this file (POSTGRES_PASSWORD, ports...).
+#
 # Phase 1: postgres + redis + migrate (one-shot) + seed (one-shot) + api.
 # Later phases add: worker, nginx (with a 2nd api), prometheus, grafana, mailpit.
 
 # api, migrate and seed run the same image with different commands.
 x-backend-build: &backend-build
-  context: .
-  dockerfile: backend/Dockerfile
+  context: ./backend
 
 x-backend-env: &backend-env
   NODE_ENV: production
