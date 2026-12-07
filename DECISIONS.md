@@ -168,3 +168,33 @@ Short record of important choices: what we chose, the alternatives, and why.
   password in plain text. Config validation now rejects any non-local `DATABASE_URL` without `sslmode`.
 - Development uses `sslmode=no-verify` (encrypted, certificate not verified: Supabase uses its own CA).
   Production (Phase 10) will use `verify-full` with Supabase's CA certificate.
+
+---
+
+## Phase 2
+
+## D32: Idempotency key stored in the SAME transaction as the work
+- **Alternatives:** a separate "in progress" row written first, then updated (needs recovery logic when a
+  process crashes mid-request: a stuck "in progress" key blocks retries forever unless something unlocks it).
+- **Why:** the key row and the booking commit together or not at all. A crash leaves nothing behind, so a
+  retry simply starts over. A concurrent retry with the same key waits on the key's primary key until the
+  first request commits, then replays its stored response.
+- Final 4xx answers (e.g. SEAT_UNAVAILABLE) are stored and replayed via a SAVEPOINT; 5xx and retryable errors
+  (SEAT_BUSY) are not stored, so the client can retry with the same key.
+
+## D33: Lazy expiry inside every hold
+- **Why:** before checking whether seats are free, the hold transaction expires any overdue hold on those seats
+  (and the user's own overdue hold). Correctness therefore never depends on background jobs running on time,
+  which matters on a free-tier server that sleeps. The jobs in Phase 3 only make seats *appear* free sooner.
+- Reads (seat map, GET booking) treat an overdue hold as expired without writing.
+
+## D34: First A1 vs A2 numbers (100 users, 1 seat, Supabase Mumbai, pool of 10)
+- A1 (pg-lock): ~10.4 s for all 100 requests. A2 (pg-insert): ~4.0 s.
+- **Why the gap:** A1 makes every contender queue on the seat's row lock and each one holds a connection while
+  waiting, then does its check. A2 losers only wait for the winner's insert to commit, then fail immediately.
+  Under extreme contention for ONE seat, optimistic wins. Phase 7 will measure realistic mixes (many seats).
+- Both: exactly 1 winner, 99 SEAT_UNAVAILABLE, 0 errors.
+
+## D35: jsonwebtoken for login tokens
+- **Alternatives:** `jose` (modern, but ESM-only, which Jest's CommonJS mode cannot load cleanly).
+- Tokens are HS256 with issuer/audience checks, and the accepted algorithm is pinned to block "alg: none".

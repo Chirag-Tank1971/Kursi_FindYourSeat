@@ -16,7 +16,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next)
 
   if (err instanceof AppError) {
     status = err.status;
-    body = { error: { code: err.code, message: err.message, details: err.details, requestId } };
+    body = err.toBody(requestId);
   } else if (err instanceof ZodError) {
     status = 400;
     body = {

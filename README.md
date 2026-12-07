@@ -35,6 +35,39 @@ pnpm test                         # tests use their own schema `kursi_test` on t
 pnpm lint && pnpm typecheck
 ```
 
+### Try the API
+
+```bash
+B=localhost:3000; EV=00000000-0000-4000-8000-000000000001   # the seeded demo event
+
+# 1. Log in (dev login: any name, user created on first use)
+TOKEN=$(curl -s -X POST $B/auth/dev-login -H 'content-type: application/json' \
+  -d '{"name":"asha"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
+
+# 2. Look at the seat map and pick an available seat id
+curl -s $B/events/$EV/seats
+
+# 3. Hold it (2 minutes). Idempotency-Key makes retries safe: same key = same booking.
+curl -s -X POST $B/bookings -H "authorization: Bearer $TOKEN" \
+  -H 'idempotency-key: my-first-hold' -H 'content-type: application/json' \
+  -d "{\"eventId\":\"$EV\",\"seatIds\":[\"<seat id>\"]}"
+
+# 4. Check or cancel it
+curl -s $B/bookings/<booking id> -H "authorization: Bearer $TOKEN"
+curl -s -X DELETE $B/bookings/<booking id> -H "authorization: Bearer $TOKEN"
+```
+
+| Method | Path                     | Notes                                                   |
+| ------ | ------------------------ | ------------------------------------------------------- |
+| POST   | `/auth/dev-login`        | `{ "name" }` → bearer token                             |
+| GET    | `/events`, `/events/:id` |                                                         |
+| GET    | `/events/:id/seats`      | seat map: `available` / `held` / `sold`                 |
+| POST   | `/bookings`              | hold seats; needs `Authorization` and `Idempotency-Key` |
+| GET    | `/bookings/:id`          | owner only                                              |
+| DELETE | `/bookings/:id`          | cancel a hold (idempotent)                              |
+
+Switch the hold approach with `HOLD_STRATEGY=pg-lock` (A1) or `pg-insert` (A2) in `backend/.env`.
+
 ## Optional: everything in Docker
 
 From the repository root:

@@ -28,6 +28,22 @@ const envSchema = z.object({
 
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
 
+  // Signs login tokens. Long and random: anyone who knows it can log in as anyone.
+  JWT_SECRET: z.string().min(32, 'must be at least 32 characters (use a random value)'),
+  JWT_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(24 * 60 * 60),
+
+  // How seats are held (see DECISIONS.md D2):
+  //   pg-lock   = A1: lock the seat rows (SELECT ... FOR UPDATE), then check and insert
+  //   pg-insert = A2: just insert; the partial unique index rejects the loser
+  //   (redis    = B: Redis Lua script, Phase 3)
+  HOLD_STRATEGY: z.enum(['pg-lock', 'pg-insert']).default('pg-lock'),
+  // Seat selection hold (D4). Extended once at payment start (Phase 4).
+  HOLD_DURATION_SECONDS: z.coerce.number().int().positive().default(120),
+
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
 });
 

@@ -1,0 +1,76 @@
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import { createApp } from '../../src/http/app';
+import { createTestDeps, resetDatabase, type TestDeps } from '../helpers/deps';
+
+describe('dev login and authentication', () => {
+  let deps: TestDeps;
+  let app: ReturnType<typeof createApp>;
+
+  beforeAll(() => {
+    deps = createTestDeps();
+    app = createApp(deps);
+  });
+  beforeEach(() => resetDatabase(deps.db));
+  afterAll(() => deps.close());
+
+  it('creates the user on first login and returns a bearer token', async () => {
+    const res = await request(app).post('/auth/dev-login').send({ name: 'asha' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ tokenType: 'Bearer', user: { name: 'asha' } });
+    expect(typeof res.body.token).toBe('string');
+  });
+
+  it('logging in again with the same name returns the same user', async () => {
+    const first = await request(app).post('/auth/dev-login').send({ name: 'asha' });
+    const second = await request(app).post('/auth/dev-login').send({ name: 'asha' });
+    expect(second.body.user.id).toBe(first.body.user.id);
+  });
+
+  it('rejects invalid names', async () => {
+    const res = await request(app).post('/auth/dev-login').send({ name: 'a b<script>' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('protected routes require a token', async () => {
+    const res = await request(app).get('/bookings/00000000-0000-4000-8000-000000000000');
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
+  });
+
+  it('rejects a token signed with a different secret (forged)', async () => {
+    const forged = jwt.sign({ name: 'x' }, 'not-the-real-secret-not-the-real-secret', {
+      subject: '00000000-0000-4000-8000-000000000000',
+      issuer: 'kursi',
+      audience: 'kursi-api',
+    });
+    const res = await request(app)
+      .get('/bookings/00000000-0000-4000-8000-000000000000')
+      .set('authorization', `Bearer ${forged}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('rejects an unsigned token (alg "none" attack)', async () => {
+    const unsigned = jwt.sign({ name: 'x', sub: 'u', iss: 'kursi', aud: 'kursi-api' }, '', {
+      algorithm: 'none',
+    });
+    const res = await request(app)
+      .get('/bookings/00000000-0000-4000-8000-000000000000')
+      .set('authorization', `Bearer ${unsigned}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('rejects an expired token', async () => {
+    const expired = jwt.sign({ name: 'x' }, deps.config.JWT_SECRET, {
+      subject: '00000000-0000-4000-8000-000000000000',
+      issuer: 'kursi',
+      audience: 'kursi-api',
+      expiresIn: -10,
+    });
+    const res = await request(app)
+      .get('/bookings/00000000-0000-4000-8000-000000000000')
+      .set('authorization', `Bearer ${expired}`);
+    expect(res.status).toBe(401);
+  });
+});

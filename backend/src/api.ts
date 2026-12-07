@@ -10,9 +10,12 @@ function main(): void {
   const db = createPool(config, logger);
   const redis = createRedis(config.REDIS_URL, logger);
 
-  const app = createApp({ db, redis, logger });
+  const app = createApp({ db, redis, logger, config });
   const server = app.listen(config.PORT, () => {
-    logger.info({ port: config.PORT, env: config.NODE_ENV }, 'kursi api listening');
+    logger.info(
+      { port: config.PORT, env: config.NODE_ENV, holdStrategy: config.HOLD_STRATEGY },
+      'kursi api listening',
+    );
   });
 
   /**

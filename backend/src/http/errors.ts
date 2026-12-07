@@ -9,9 +9,26 @@ export class AppError extends Error {
     readonly code: string,
     message: string,
     readonly details?: unknown,
+    /**
+     * A temporary condition (e.g. lock contention): the same request may
+     * succeed if retried. Such errors are never stored as the final answer
+     * for an idempotency key.
+     */
+    readonly retryable = false,
   ) {
     super(message);
     this.name = 'AppError';
+  }
+
+  toBody(requestId?: string): ErrorBody {
+    return {
+      error: {
+        code: this.code,
+        message: this.message,
+        ...(this.details === undefined ? {} : { details: this.details }),
+        ...(requestId === undefined ? {} : { requestId }),
+      },
+    };
   }
 }
 
