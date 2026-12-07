@@ -11,3 +11,4 @@ process.env.REDIS_URL = TEST_REDIS_URL;
 process.env.DB_POOL_MAX = '5';
 // Test-only secret; real environments set their own random value.
 process.env.JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
+process.env.ENABLE_DEV_LOGIN = 'true';

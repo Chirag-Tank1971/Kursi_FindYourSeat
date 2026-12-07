@@ -100,13 +100,14 @@ export async function insertHeldBooking(
   request: HoldRequest,
   seats: SeatRow[],
   strategy: HoldStrategyName,
+  requestedBookingId?: string,
 ): Promise<string> {
   const amount = seats.reduce((sum, s) => sum + s.price_paise, 0);
   try {
     const { rows } = await tx.query<{ id: string }>(
       `INSERT INTO bookings
-         (user_id, event_id, status, amount_paise, currency, expires_at, hold_strategy)
-       VALUES ($1, $2, 'HELD', $3, $4, now() + make_interval(secs => $5), $6)
+         (user_id, event_id, status, amount_paise, currency, expires_at, hold_strategy, id)
+       VALUES ($1, $2, 'HELD', $3, $4, now() + make_interval(secs => $5), $6, COALESCE($7::uuid, gen_random_uuid()))
        RETURNING id`,
       [
         request.userId,
@@ -115,6 +116,7 @@ export async function insertHeldBooking(
         seats[0]?.currency ?? 'INR',
         request.holdSeconds,
         strategy,
+        requestedBookingId ?? null,
       ],
     );
     const bookingId = rows[0]!.id;

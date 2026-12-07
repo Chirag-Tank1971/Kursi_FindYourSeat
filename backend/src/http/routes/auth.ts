@@ -5,9 +5,17 @@ import type { Config } from '../../config/env';
 import { devLogin, signToken } from '../../modules/auth/auth.service';
 
 const loginBody = z.strictObject({
+  // Words of letters, digits, "_", "." or "-", separated by single spaces
+  // ("Asha Rao"). No leading/trailing or double spaces, so "Asha" and
+  // "Asha " can never become two different users.
   name: z
     .string()
-    .regex(/^[A-Za-z0-9_.-]{2,40}$/, '2-40 characters: letters, digits, "_", "." or "-"'),
+    .min(2)
+    .max(40)
+    .regex(
+      /^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$/,
+      '2-40 characters: letters, digits, single spaces, "_", "." or "-"',
+    ),
 });
 
 export function authRouter(deps: {

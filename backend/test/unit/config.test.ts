@@ -7,12 +7,37 @@ const valid = {
 };
 
 describe('loadConfig', () => {
+  it('allows Razorpay test mode only with test credentials outside production', () => {
+    const testMode = {
+      ...valid,
+      ENABLE_RAZORPAY_TEST_MODE: 'true',
+      RAZORPAY_KEY_ID: 'rzp_test_example',
+      RAZORPAY_KEY_SECRET: 'secret',
+      RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret',
+    };
+    expect(loadConfig(testMode).ENABLE_RAZORPAY_TEST_MODE).toBe(true);
+    expect(() => loadConfig({ ...testMode, NODE_ENV: 'production' })).toThrow(
+      /ENABLE_RAZORPAY_TEST_MODE/,
+    );
+    expect(() => loadConfig({ ...testMode, RAZORPAY_KEY_ID: 'rzp_live_example' })).toThrow(
+      /ENABLE_RAZORPAY_TEST_MODE/,
+    );
+    expect(() => loadConfig({ ...testMode, ENABLE_FAKE_PAYMENTS: 'true' })).toThrow(
+      /ENABLE_RAZORPAY_TEST_MODE/,
+    );
+  });
   it('applies defaults for optional settings', () => {
     const config = loadConfig(valid);
     expect(config.PORT).toBe(3000);
     expect(config.DB_POOL_MAX).toBe(10);
     expect(config.DB_SCHEMA).toBe('public');
     expect(config.NODE_ENV).toBe('development');
+  });
+
+  it('dev login is OFF by default and only "true" turns it on', () => {
+    expect(loadConfig(valid).ENABLE_DEV_LOGIN).toBe(false);
+    expect(loadConfig({ ...valid, ENABLE_DEV_LOGIN: 'true' }).ENABLE_DEV_LOGIN).toBe(true);
+    expect(loadConfig({ ...valid, ENABLE_DEV_LOGIN: 'false' }).ENABLE_DEV_LOGIN).toBe(false);
   });
 
   it('coerces numeric strings from the environment', () => {

@@ -21,17 +21,32 @@ describe('dev login and authentication', () => {
     expect(typeof res.body.token).toBe('string');
   });
 
+  it('dev login does not exist unless ENABLE_DEV_LOGIN is on (it has no password check)', async () => {
+    const locked = createApp({ ...deps, config: { ...deps.config, ENABLE_DEV_LOGIN: false } });
+    const res = await request(locked).post('/auth/dev-login').send({ name: 'asha' });
+    expect(res.status).toBe(404);
+  });
+
   it('logging in again with the same name returns the same user', async () => {
     const first = await request(app).post('/auth/dev-login').send({ name: 'asha' });
     const second = await request(app).post('/auth/dev-login').send({ name: 'asha' });
     expect(second.body.user.id).toBe(first.body.user.id);
   });
 
-  it('rejects invalid names', async () => {
-    const res = await request(app).post('/auth/dev-login').send({ name: 'a b<script>' });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  it('accepts a name with single spaces between words', async () => {
+    const res = await request(app).post('/auth/dev-login').send({ name: 'Asha Rao' });
+    expect(res.status).toBe(200);
+    expect(res.body.user.name).toBe('Asha Rao');
   });
+
+  it.each(['a b<script>', ' asha', 'asha ', 'asha  rao', 'a'])(
+    'rejects invalid name %p',
+    async (name) => {
+      const res = await request(app).post('/auth/dev-login').send({ name });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    },
+  );
 
   it('protected routes require a token', async () => {
     const res = await request(app).get('/bookings/00000000-0000-4000-8000-000000000000');

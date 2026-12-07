@@ -55,6 +55,8 @@ export function eventsRouter(deps: { db: Pool }): Router {
                 ELSE 'available'
               END AS state
        FROM seats s
+       -- Same visibility rule as the other event routes: drafts are not public.
+       JOIN events e ON e.id = s.event_id AND e.status <> 'draft'
        LEFT JOIN booking_seats bs
               ON bs.seat_id = s.id AND bs.event_id = s.event_id AND bs.status = 'active'
        LEFT JOIN bookings b ON b.id = bs.booking_id

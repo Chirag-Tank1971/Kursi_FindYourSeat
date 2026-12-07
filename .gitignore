@@ -9,3 +9,10 @@ coverage/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Package-manager caches (never commit)
+.npm-cache/
+.pnpm-store/
+
+# Browser-automation screenshots and logs
+.playwright-mcp/

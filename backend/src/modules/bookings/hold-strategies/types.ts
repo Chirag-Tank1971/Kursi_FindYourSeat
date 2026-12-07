@@ -1,6 +1,6 @@
 import type { Tx } from '../../../infra/transaction';
 
-export type HoldStrategyName = 'pg-lock' | 'pg-insert';
+export type HoldStrategyName = 'pg-lock' | 'pg-insert' | 'redis';
 
 export interface HoldRequest {
   userId: string;

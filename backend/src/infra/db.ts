@@ -16,14 +16,6 @@ export function createPool(
   >,
   logger: Logger,
 ): Pool {
-  const pool = new Pool({
-    connectionString: config.DATABASE_URL,
-    max: config.DB_POOL_MAX,
-    // Supabase is far away over the internet: allow time for the TLS handshake.
-    connectionTimeoutMillis: 10_000,
-    idleTimeoutMillis: 30_000,
-  });
-
   /**
    * Per-session settings, applied with SET when each new connection opens.
    *
@@ -34,9 +26,11 @@ export function createPool(
    * session mode. Cost: one round trip per NEW connection; the pool reuses them.
    * test/integration/db-session.test.ts proves the settings really apply.
    *
-   * pg queues queries per client in order, so this SET always runs before the
-   * first real query on the connection. All values are validated by config
-   * (a plain identifier and integers), so embedding them is safe.
+   * The pool's onConnect hook is awaited before the connection is handed out,
+   * so the SET finishes before the first real query (no overlapping queries on
+   * one client). If it fails, the connection is discarded instead of being used
+   * without timeouts. All values are validated by config (a plain identifier
+   * and integers), so embedding them is safe.
    */
   const sessionSetup = [
     `SET search_path TO ${config.DB_SCHEMA}`,
@@ -49,10 +43,23 @@ export function createPool(
     `SET application_name = 'kursi'`,
   ].join('; ');
 
-  pool.on('connect', (client) => {
-    client.query(sessionSetup).catch((err: unknown) => {
-      logger.error({ err }, 'failed to apply postgres session settings');
-    });
+  const pool = new Pool({
+    connectionString: config.DATABASE_URL,
+    max: config.DB_POOL_MAX,
+    // Supabase is far away over the internet: allow time for the TLS handshake.
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    // @types/pg types this hook as returning void, but pg-pool awaits a
+    // returned promise before handing the connection out (pg-pool 3.x source).
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises
+    onConnect: async (client) => {
+      try {
+        await client.query(sessionSetup);
+      } catch (err) {
+        logger.error({ err }, 'failed to apply postgres session settings');
+        throw err;
+      }
+    },
   });
 
   // An idle client can error (e.g. Postgres restarted). Without this listener

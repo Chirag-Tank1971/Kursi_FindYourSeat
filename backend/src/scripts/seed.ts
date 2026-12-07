@@ -21,8 +21,8 @@ const ROWS = 10;
 const SEATS_PER_ROW = 10;
 
 /**
- * Safe to run any number of times (ON CONFLICT DO NOTHING), so it can be part
- * of every `docker compose up` without creating duplicates.
+ * Safe to run any number of times (ON CONFLICT DO NOTHING), so it can run on
+ * every deploy without creating duplicates.
  */
 export async function seed(db: Pool): Promise<{ eventId: string; seatCount: number }> {
   const client = await db.connect();

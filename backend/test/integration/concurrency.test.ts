@@ -11,7 +11,7 @@ import { createUsers, newKey, seedDemoEvent, type TestUser } from '../helpers/fi
  * These tests fire real concurrent HTTP requests at a real server backed by
  * the real database (Supabase), so the races are genuine, not simulated.
  */
-describe.each(['pg-lock', 'pg-insert'] as const)('concurrency (%s)', (strategy) => {
+describe.each(['pg-lock', 'pg-insert', 'redis'] as const)('concurrency (%s)', (strategy) => {
   let deps: TestDeps;
   let server: Server;
   let eventId: string;
@@ -101,10 +101,11 @@ describe.each(['pg-lock', 'pg-insert'] as const)('concurrency (%s)', (strategy) 
       expect([ra.status, rb.status].filter((s) => s >= 500)).toEqual([]);
 
       // Free the seats for the next round.
-      await deps.db.query(`UPDATE booking_seats SET status = 'released'`);
-      await deps.db.query(
-        `UPDATE bookings SET status = 'CANCELLED' WHERE status IN ('HELD', 'PAYMENT_PENDING')`,
-      );
+      const winner = ra.status === 201 ? { response: ra, user: a } : { response: rb, user: b };
+      const cancelled = await request(server)
+        .delete(`/bookings/${winner.response.body.id}`)
+        .set('authorization', winner.user.auth);
+      expect(cancelled.status).toBe(200);
     }
   });
 

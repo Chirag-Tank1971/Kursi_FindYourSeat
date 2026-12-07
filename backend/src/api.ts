@@ -1,4 +1,5 @@
 import { loadConfig } from './config/env';
+import { Queue } from 'bullmq';
 import { createApp } from './http/app';
 import { createPool } from './infra/db';
 import { createLogger } from './infra/logger';
@@ -9,8 +10,29 @@ function main(): void {
   const logger = createLogger(config);
   const db = createPool(config, logger);
   const redis = createRedis(config.REDIS_URL, logger);
+  const expiryQueue = new Queue('expiry', { connection: redis });
+  expiryQueue.on('error', (err) => logger.error({ err }, 'expiry queue error'));
 
-  const app = createApp({ db, redis, logger, config });
+  const app = createApp({
+    db,
+    redis,
+    logger,
+    config,
+    scheduleExpiry: async (bookingId, delayMs) => {
+      await expiryQueue.add(
+        'expire',
+        { bookingId },
+        {
+          jobId: `expire-${bookingId}`,
+          delay: delayMs,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 1000,
+          removeOnFail: 1000,
+        },
+      );
+    },
+  });
   const server = app.listen(config.PORT, () => {
     logger.info(
       { port: config.PORT, env: config.NODE_ENV, holdStrategy: config.HOLD_STRATEGY },
@@ -40,7 +62,7 @@ function main(): void {
 
     server.close((err) => {
       if (err) logger.error({ err }, 'error closing http server');
-      Promise.allSettled([db.end(), closeRedis(redis)])
+      Promise.allSettled([db.end(), expiryQueue.close().then(() => closeRedis(redis))])
         .then(() => {
           logger.info('shutdown complete');
           process.exit(err ? 1 : 0);

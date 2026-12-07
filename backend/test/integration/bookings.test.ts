@@ -3,7 +3,7 @@ import { createApp } from '../../src/http/app';
 import { createTestDeps, resetDatabase, type TestDeps } from '../helpers/deps';
 import { createUsers, newKey, seedDemoEvent, type TestUser } from '../helpers/fixtures';
 
-describe.each(['pg-lock', 'pg-insert'] as const)('bookings API (%s)', (strategy) => {
+describe.each(['pg-lock', 'pg-insert', 'redis'] as const)('bookings API (%s)', (strategy) => {
   let deps: TestDeps;
   let app: ReturnType<typeof createApp>;
   let eventId: string;
@@ -60,14 +60,24 @@ describe.each(['pg-lock', 'pg-insert'] as const)('bookings API (%s)', (strategy)
     expect(states[seatIds[1]!]).toBe('available');
   });
 
+  it('hides draft (unpublished) events everywhere, including the seat map', async () => {
+    await deps.db.query(`UPDATE events SET status = 'draft'`);
+    expect((await request(app).get(`/events/${eventId}`)).status).toBe(404);
+    expect((await request(app).get(`/events/${eventId}/seats`)).status).toBe(404);
+    const list = await request(app).get('/events');
+    expect(list.body.events).toEqual([]);
+  });
+
   it('rejects a seat that is already held (all-or-nothing: no partial hold)', async () => {
     await hold(alice, [seatIds[1]!]);
     const res = await hold(bob, [seatIds[0]!, seatIds[1]!]);
     expect(res.status).toBe(409);
-    expect(res.body.error).toMatchObject({
-      code: 'SEAT_UNAVAILABLE',
-      details: { seatIds: [seatIds[1]] },
-    });
+    if (strategy === 'redis') expect(res.body.error.code).toBe('SEAT_BUSY');
+    else
+      expect(res.body.error).toMatchObject({
+        code: 'SEAT_UNAVAILABLE',
+        details: { seatIds: [seatIds[1]] },
+      });
     // seat 0 was free, but must NOT have been held for bob.
     const { rows } = await deps.db.query(
       `SELECT 1 FROM booking_seats WHERE seat_id = $1 AND status = 'active'`,
@@ -211,13 +221,12 @@ describe.each(['pg-lock', 'pg-insert'] as const)('bookings API (%s)', (strategy)
     });
 
     it('also replays a final error (the retry does not get a different answer)', async () => {
-      await hold(bob, [seatIds[0]!]);
+      const existing = await hold(alice, [seatIds[0]!]);
       const key = newKey();
-      const first = await hold(alice, [seatIds[0]!], key);
-      // Bob releases the seat; a NEW request could now succeed...
-      await deps.db.query(`UPDATE booking_seats SET status = 'released'`);
+      const first = await hold(alice, [seatIds[1]!], key);
+      await request(app).delete(`/bookings/${existing.body.id}`).set('authorization', alice.auth);
       // ...but a retry of the SAME request must get the same answer.
-      const retry = await hold(alice, [seatIds[0]!], key);
+      const retry = await hold(alice, [seatIds[1]!], key);
       expect(first.status).toBe(409);
       expect(retry.status).toBe(409);
       expect(retry.body).toEqual(first.body);

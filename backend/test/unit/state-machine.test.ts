@@ -16,7 +16,8 @@ describe('booking state machine rules', () => {
     ['PAYMENT_PENDING', 'CONFIRMED'],
     ['PAYMENT_PENDING', 'EXPIRED'],
     ['EXPIRED', 'CONFIRMED'], // late payment, seats still free
-    ['EXPIRED', 'REFUNDED'], // late payment, seats taken
+    ['EXPIRED', 'REFUND_PENDING'], // late payment, seats taken
+    ['REFUND_PENDING', 'REFUNDED'],
   ];
 
   it.each(legal)('allows %s -> %s', (from, to) => {

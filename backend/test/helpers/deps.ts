@@ -33,6 +33,6 @@ export function createTestDeps(overrides: Partial<Config> = {}): TestDeps {
 /** Wipes all data but keeps the schema. CASCADE follows foreign keys. */
 export async function resetDatabase(db: Pool): Promise<void> {
   await db.query(
-    'TRUNCATE events, seats, users, bookings, booking_seats, idempotency_keys RESTART IDENTITY CASCADE',
+    'TRUNCATE events, seats, users, bookings, booking_seats, idempotency_keys, webhook_events, outbox RESTART IDENTITY CASCADE',
   );
 }

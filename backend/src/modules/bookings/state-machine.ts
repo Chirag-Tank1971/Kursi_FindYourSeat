@@ -6,6 +6,7 @@ export const BOOKING_STATUSES = [
   'CONFIRMED',
   'EXPIRED',
   'CANCELLED',
+  'REFUND_PENDING',
   'REFUNDED',
 ] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
@@ -18,7 +19,7 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
  *    │ └─timeout─► EXPIRED ◄─timeout─┘
  *    └─cancel──► CANCELLED
  *   EXPIRED ──late payment, seats still free──► CONFIRMED
- *   EXPIRED ──late payment, seats taken──────► REFUNDED
+ *   EXPIRED ──late payment, seats taken──────► REFUND_PENDING ──► REFUNDED
  *
  * A payment FAILURE is deliberately not a transition: the user can retry
  * while the hold lasts (DECISIONS.md D5).
@@ -26,9 +27,10 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 export const ALLOWED_TRANSITIONS: Readonly<Record<BookingStatus, readonly BookingStatus[]>> = {
   HELD: ['PAYMENT_PENDING', 'EXPIRED', 'CANCELLED'],
   PAYMENT_PENDING: ['CONFIRMED', 'EXPIRED'],
-  EXPIRED: ['CONFIRMED', 'REFUNDED'],
+  EXPIRED: ['CONFIRMED', 'REFUND_PENDING'],
   CONFIRMED: [],
   CANCELLED: [],
+  REFUND_PENDING: ['REFUNDED'],
   REFUNDED: [],
 };
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { isPgError, PG } from '../infra/pg-errors';
-import { type Tx, withTransaction } from '../infra/transaction';
+import { compensate, type Tx, withTransaction } from '../infra/transaction';
 import { AppError } from './errors';
 
 export interface HttpResult {
@@ -90,6 +90,7 @@ export async function runIdempotent(
     } catch (err) {
       if (!(err instanceof AppError) || err.status >= 500 || err.retryable) throw err;
       await tx.query('ROLLBACK TO SAVEPOINT idempotent_work');
+      await compensate(tx);
       result = { status: err.status, body: err.toBody() };
     }
 

@@ -1,5 +1,5 @@
 /**
- * Integration tests run against REAL Postgres and Redis (from docker compose),
+ * Integration tests run against REAL Postgres (Supabase, kursi_test schema) and Redis,
  * because the things we test (row locks, unique indexes, Lua atomicity) cannot
  * be faked meaningfully with mocks.
  *

@@ -30,6 +30,7 @@ interface BookingServiceDeps {
   db: Pool;
   strategy: HoldStrategy;
   holdSeconds: number;
+  requireAdmission: (userId: string, eventId: string, token: string | undefined) => Promise<void>;
 }
 
 export class BookingService {
@@ -40,19 +41,21 @@ export class BookingService {
     tx: Tx,
     userId: string,
     input: { eventId: string; seatIds: string[] },
+    admissionToken?: string,
   ): Promise<BookingView> {
     const seatIds = [...new Set(input.seatIds)].sort();
 
-    const { rows } = await tx.query<{ on_sale: boolean; max_seats: number }>(
+    const { rows } = await tx.query<{ on_sale: boolean; max_seats: number; high_demand: boolean }>(
       `SELECT status = 'on_sale' AND sale_opens_at <= now() AND starts_at > now() AS on_sale,
-              max_seats_per_booking AS max_seats
-       FROM events WHERE id = $1`,
+              max_seats_per_booking AS max_seats, high_demand
+       FROM events WHERE id = $1 FOR SHARE`,
       [input.eventId],
     );
     const event = rows[0];
     if (!event) throw BookingErrors.eventNotFound();
     if (!event.on_sale) throw BookingErrors.saleNotOpen();
     if (seatIds.length > event.max_seats) throw BookingErrors.tooManySeats(event.max_seats);
+    if (event.high_demand) await this.deps.requireAdmission(userId, input.eventId, admissionToken);
 
     let bookingId: string;
     try {
