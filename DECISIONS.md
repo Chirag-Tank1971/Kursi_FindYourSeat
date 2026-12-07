@@ -107,3 +107,35 @@ Short record of important choices: what we chose, the alternatives, and why.
 
 ## D23: Docker Postgres on host port 5433
 - **Why:** many dev machines (including this one) already run a local Postgres on 5432. Configurable via `.env`.
+
+---
+
+## Environment and hosting
+
+## D24: Daily development without Docker; Docker kept as optional
+- **Chosen by the project owner:** Docker Desktop is heavy on the dev machine.
+- **Setup:** Supabase (dev database), Memurai (Redis-compatible, native Windows), local Postgres (tests).
+- **Why keep the Docker files:** they cost nothing and let any reviewer run the full stack with one command.
+
+## D25: Supabase as the hosted Postgres, connected through the Session pooler
+- **Alternatives:** Render Postgres (free tier expires), Neon.
+- **Why Session pooler:** the direct connection is IPv6-only on the free tier (Render cannot reach it), and the
+  Transaction pooler breaks session features we rely on: advisory locks (migrations) and per-session
+  `statement_timeout` / `lock_timeout`.
+- We use Supabase as **plain Postgres** only: no Supabase Auth, no client-side Data API.
+
+## D26: Row Level Security on every table
+- **Why:** Supabase exposes `public` tables through a REST API using a key that is public by design. RLS with no
+  policies closes that API. The backend owns the tables, so it bypasses RLS and keeps full access.
+  A test fails if any table is created without RLS.
+
+## D27: Tests run on local Postgres, never on Supabase
+- **Why:** tests wipe tables before each run; over the internet they are also slow and flaky.
+  CI uses its own Postgres container. Load tests (Phase 7) also run locally, so the numbers measure the system,
+  not the network or a free-tier limit.
+
+## D28: Hosting: Render (API) + Vercel (frontend) + Supabase (Postgres) + Render Key Value or Upstash (Redis)
+- **Free-tier caveat:** Render free services sleep when idle, and background workers are a paid feature.
+  The hosted demo therefore runs the worker inside the API process (`RUN_WORKER_IN_API=true`), and the sweeper
+  runs at startup. Correctness never depends on timing: expired holds are also released lazily whenever someone
+  tries to book those seats.

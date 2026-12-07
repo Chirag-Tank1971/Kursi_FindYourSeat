@@ -405,6 +405,10 @@ The Grafana dashboard is provisioned from JSON in the repo.
 | 7 | k6 + invariant check + RESULTS.md | 3 strategies benchmarked, invariants hold |
 | 8 | Next.js: event, waiting room, live seat grid, checkout, confirmation | Full flow works in a browser with the fake provider |
 | 9 | README: Mermaid architecture + state diagram, guarantees, benchmarks, failure scenarios, quickstart | |
+| 10 | Deploy: API on Render (worker in-process), frontend on Vercel, Postgres on Supabase, Redis on Render Key Value / Upstash, Razorpay webhooks to the Render URL | Live demo link works end to end with the fake provider |
+
+**Environment (see DECISIONS.md D24–D28):** daily development without Docker, using Supabase (dev DB),
+Memurai (Redis) and local Postgres (tests). Docker Compose stays as an optional one-command setup.
 
 After each phase: run the tests, show what was built and how to try it, explain the decisions, commit, then wait for go-ahead.
 

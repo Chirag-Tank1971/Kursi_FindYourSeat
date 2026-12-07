@@ -26,9 +26,11 @@ export default function globalSetup(): void {
     );
   } catch (err) {
     const stderr = (err as { stderr?: Buffer }).stderr?.toString() ?? '';
+    const safeUrl = TEST_DATABASE_URL.replace(/:\/\/([^:/@]+):[^@]*@/, '://$1:***@');
     throw new Error(
-      `Could not migrate the test database at ${TEST_DATABASE_URL}.\n` +
-        `Is it running? Start it with: docker compose up -d postgres redis\n\n${stderr}`,
+      `Could not migrate the test database at ${safeUrl}.\n` +
+        `Is local Postgres running, and do the 'kursi' role and 'kursi_test' database exist?\n` +
+        `See "Local setup" in README.md.\n\n${stderr}`,
       { cause: err },
     );
   }
