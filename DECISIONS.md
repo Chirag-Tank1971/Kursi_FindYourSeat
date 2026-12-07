@@ -133,7 +133,8 @@ Short record of important choices: what we chose, the alternatives, and why.
 - **Chosen by the project owner:** no local database at all. (Originally: tests on local Postgres.)
 - **How it stays safe:** tests wipe tables, so they use the separate schema `kursi_test` (set by `search_path`).
   Development data lives in `public`. The test setup refuses to run if the test schema is `public`.
-- **Cost:** ~150 ms per query round trip to the Seoul region, so the suite is slower than on a local DB.
+- **Region:** moved from Seoul (~150 ms per query from India) to Mumbai `ap-south-1` (~26 ms). Supabase cannot
+  move a project, so a new project was created; migrations + seed rebuilt everything in seconds.
 - CI still uses its own throwaway Postgres container.
 - **Load tests (Phase 7)** will not run against free-tier Supabase: they would measure the network and the
   free-tier limits, not the system. That needs a decision when we get there (e.g. a temporary local or Docker
