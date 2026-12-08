@@ -90,6 +90,23 @@ export function bookingsRouter(deps: {
     res.status(result.status).json(result.body);
   });
 
+  router.get('/bookings', async (req, res) => {
+    const result = await deps.db.query(
+      `SELECT b.id, b.event_id AS "eventId",
+              CASE WHEN b.status IN ('HELD', 'PAYMENT_PENDING') AND b.expires_at <= now()
+                   THEN 'EXPIRED' ELSE b.status END AS status,
+              b.amount_paise AS "amountPaise", b.expires_at AS "expiresAt",
+              e.name AS "eventName", e.venue, e.starts_at AS "startsAt",
+              json_agg(json_build_object('id', s.id, 'section', s.section, 'row', s.row_label,
+                'number', s.seat_number, 'pricePaise', s.price_paise)
+                ORDER BY s.section, s.row_label, s.seat_number) AS seats
+       FROM bookings b JOIN events e ON e.id = b.event_id
+       JOIN booking_seats bs ON bs.booking_id = b.id JOIN seats s ON s.id = bs.seat_id
+       WHERE b.user_id = $1 GROUP BY b.id, e.id ORDER BY b.created_at DESC LIMIT 100`,
+      [currentUser(req).id],
+    );
+    res.json({ bookings: result.rows });
+  });
   router.get('/bookings/:id', async (req, res) => {
     const { id } = bookingParams.parse(req.params);
     res.json(await deps.bookings.getBooking(currentUser(req).id, id));

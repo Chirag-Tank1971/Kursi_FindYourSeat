@@ -6,9 +6,24 @@ payments and observability. _Kursi_ (कुर्सी) means "seat".
 > Work in progress, built in phases. See [docs/PLAN.md](docs/PLAN.md) for the full plan and
 > [DECISIONS.md](DECISIONS.md) for the reasoning behind each choice.
 
+## Inside the auditorium
+
+![A recording of the 500-seat hall, the flight to a suggested seat, and picking it](docs/media/seat-preview.gif)
+
+The recording uses a repeatable 500-seat event fixture. In the running app, **Find 4 together** ranks available blocks within a row. Preview a seat, pin its view, then move to a neighbour to compare. A pick stays local until the visitor chooses **Hold my seats**. Existing holds and sales appear in other sessions through server-sent events.
+
+The film on the auditorium screen is from *Sintel* by the Blender Foundation. [Media credits and licences](frontend/README.md#media-credits)
+
+## Engineering notes
+
+- **Drawing 500 seats.** Four chair models share geometry and upholstery textures across instances. Each model uses one draw for cushions and one for its frame, for up to eight seat draws per scene pass. Distant people share one additional draw. Nearby upright and reclining figures each use up to ten batches for body parts, hairstyles and refreshments. The combined upper bound is 29 batches for chairs and people. The room, labels and post-processing add separate draws.
+- **Sightlines and groups.** Rows rise enough for the seated eye to clear the eyes in front by 120 mm along the line to the bottom of the screen. The group finder evaluates each seat’s screen angle, horizontal offset and upward tilt. It rejects occupied seats, numbering gaps and aisle crossings. View ratings express the app’s seating preference.
+- **GPU work.** An earlier dust effect updated particle positions on the CPU and uploaded them every frame. The implementation records a Windows integrated-graphics stall on that path. The current shader keeps particle seeds on the GPU and advances a time uniform. Audience gestures use the same approach. The hall pauses offscreen, limits resolution on phones and displays a still for reduced motion.
+- **Verification.** Browser tests compare the desktop seat view and phone overview against Chromium screenshots and exercise a live hold arriving during selection. The booking benchmarks report hold latency, success and conflict counts, and database invariants. [Local k6 results](benchmarks/RESULTS.md)
+
 ## Repository layout
 
-| Folder        | What                                      | Deployed to |
+| Folder        | What                                      | Hosting target |
 | ------------- | ----------------------------------------- | ----------- |
 | `backend/`    | Node.js + Express + TypeScript API/worker | Render      |
 | `frontend/`   | Next.js + React Three Fiber (3D seat map) | Vercel      |

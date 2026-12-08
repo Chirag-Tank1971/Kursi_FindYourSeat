@@ -198,3 +198,11 @@ Short record of important choices: what we chose, the alternatives, and why.
 ## D35: jsonwebtoken for login tokens
 - **Alternatives:** `jose` (modern, but ESM-only, which Jest's CommonJS mode cannot load cleanly).
 - Tokens are HS256 with issuer/audience checks, and the accepted algorithm is pinned to block "alg: none".
+
+## D36. Share seat geometry and derive sightlines from the same eye point
+
+Each upholstery type has an instanced cushion and frame. Availability and selection change per-instance colours. Section pitch follows the widest chair in the block, including the Premium arm pads. The camera, audience eye sockets and row-height calculation share the same seated eye reference.
+
+## D37. Spend audience detail at the viewing distance
+
+The overview uses a low-polygon crowd batch. Close to a seat, nearby figures switch to instanced clothing, faces, hair and refreshments. A shader uses one clock and instance data for slow gestures and the arrival animation. Reduced-motion mode freezes those gestures. The comparison tool saves a single frame on request and reuses the live canvas for the second seat.

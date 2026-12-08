@@ -11,6 +11,11 @@
  *   shrunk to 512 px (about 150 KB in all) and loaded AFTER the hall appears.
  * - Wall washes: soft up/down light cones painted on the side walls, the
  *   classic cinema sconce look, without the cost of real spotlights.
+ * - Atmosphere: a faint warm haze in the air (thicker with distance, as in
+ *   a real auditorium with a projector running) and a glow in the air in
+ *   front of the screen.
+ * - Colour grade: a warm "golden hour" film grade applied after the tone
+ *   curve, generated in code as a 3D lookup table.
  * - CinemaEffects: post-processing (soft contact shadows, glow, film tone
  *   curve, vignette, grain), with the expensive parts only in "high" quality.
  *
@@ -19,9 +24,9 @@
  */
 
 import { useFrame, useThree } from '@react-three/fiber';
-import { Bloom, DepthOfField, EffectComposer, N8AO, Noise, ToneMapping, Vignette } from '@react-three/postprocessing';
-import { ToneMappingMode } from 'postprocessing';
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Bloom, DepthOfField, EffectComposer, LUT, N8AO, Noise, ToneMapping, Vignette } from '@react-three/postprocessing';
+import { LookupTexture, ToneMappingMode } from 'postprocessing';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
@@ -41,6 +46,9 @@ export interface CinemaTextures {
   linenNormal: THREE.Texture;
   /** Seat textures, scaled for seat UVs in metres (see makeSeatModels). */
   seat: {
+    wovenColor: THREE.Texture | null;
+    velvetColor: THREE.Texture | null;
+    leatherColor: THREE.Texture | null;
     velvetNormal: THREE.Texture;
     velvetRough: THREE.Texture;
     wovenNormal: THREE.Texture;
@@ -100,24 +108,36 @@ let texturesPromise: Promise<CinemaTextures> | null = null;
 
 function loadCinemaTextures(): Promise<CinemaTextures> {
   const loader = new THREE.TextureLoader();
-  const load = async (name: string, repeat: number) => {
-    const texture = await loader.loadAsync(`/textures/${name}.jpg`);
+  const load = async (file: string, repeat: number) => {
+    const texture = await loader.loadAsync(`/textures/${file}`);
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(repeat, repeat);
     texture.anisotropy = 8;
     return texture;
   };
-  // Floor, risers and walls get UVs in metres (see worldUVs), so a repeat of
-  // 1/x means "one tile every x metres". Seats use their own 0..1 UVs.
+  // Baked grayscale tiles tint the instances. Match each tile's repeat to
+  // its relief map so dye and grain stay aligned on curved upholstery.
+  const seatColor = async (kind: string, metres: number) => {
+    const texture = await load(`seat-${kind}.webp`, 1 / metres).catch(() => null);
+    if (texture) {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+    }
+    return texture;
+  };
+  // Floor, risers, walls and seat upholstery use UVs in metres (see worldUVs).
   return Promise.all([
-    load('velvet-normal', 2.5),
-    load('velvet-rough', 2.5),
-    load('carpet-normal', 1 / 0.5),
-    load('carpet-rough', 1 / 0.5),
-    load('linen-normal', 1 / 0.6),
-    load('leather-normal', 1 / 0.4),
-    load('leather-rough', 1 / 0.4),
-  ]).then(([velvetNormal, velvetRough, carpetNormal, carpetRough, linenNormal, leatherNormal, leatherRough]) => {
+    load('velvet-normal.jpg', 2.5),
+    load('velvet-rough.jpg', 2.5),
+    load('carpet-normal.jpg', 1 / 0.5),
+    load('carpet-rough.jpg', 1 / 0.5),
+    load('linen-normal.jpg', 1 / 0.6),
+    load('leather-normal.jpg', 1 / 0.4),
+    load('leather-rough.jpg', 1 / 0.4),
+    seatColor('woven', 0.15),
+    seatColor('velvet', 0.2),
+    seatColor('leather', 0.4),
+  ]).then(([velvetNormal, velvetRough, carpetNormal, carpetRough, linenNormal, leatherNormal, leatherRough, wovenColor, velvetColor, leatherColor]) => {
     const carpetPattern = makeCarpetPattern();
     carpetPattern.repeat.set(1 / 1.2, 1 / 1.2);
     // Same images at seat scale: one velvet tile every 20 cm, a tighter weave
@@ -129,6 +149,9 @@ function loadCinemaTextures(): Promise<CinemaTextures> {
       return copy;
     };
     const seat = {
+      wovenColor,
+      velvetColor,
+      leatherColor,
       velvetNormal: at(velvetNormal, 0.2),
       velvetRough: at(velvetRough, 0.2),
       wovenNormal: at(linenNormal, 0.15),
@@ -304,7 +327,7 @@ export function FilmScreen({ width, height, position, still, enabled, paused }: 
     <>
       <mesh position={position}>
         <planeGeometry args={[width, height]} />
-        <meshBasicMaterial key={film ? 'film' : 'still'} map={film ?? still} toneMapped={false} />
+        <meshBasicMaterial key={film ? 'film' : 'still'} map={film ?? still} toneMapped={false} fog={false} />
       </mesh>
       {/* The screen is the main light in a cinema: it spills onto the seats. */}
       <rectAreaLight
@@ -361,18 +384,87 @@ export function WallWashes({ fixtures, wallX }: { fixtures: THREE.Vector3[]; wal
         const side = Math.sign(p.x);
         return (
           <mesh key={`${p.x}:${p.z}`} position={[side * wallX, p.y, p.z]} rotation-y={(-side * Math.PI) / 2}>
-            <planeGeometry args={[1.5, 3.4]} />
+            <planeGeometry args={[2.1, 5.6]} />
             <meshBasicMaterial
               map={texture}
-              color="#ffb070"
+              color="#ffb26b"
               transparent
-              opacity={0.5}
+              opacity={0.85}
               depthWrite={false}
               blending={THREE.AdditiveBlending}
+              fog={false}
             />
           </mesh>
         );
       })}
+    </group>
+  );
+}
+
+/* -------------------------------------------------------------- atmosphere */
+
+/**
+ * Warm haze in the air: exponential fog whose density follows the camera's
+ * distance to the hall, so the overview (far away) and a seat (inside) both
+ * get about the same, gentle amount instead of the overview drowning in it.
+ */
+export function HallHaze({ centre, color = '#221610', amount = 0.3 }: { centre: THREE.Vector3; color?: string; amount?: number }) {
+  const scene = useThree((state) => state.scene);
+  const fog = useMemo(() => new THREE.FogExp2(color, 0.01), [color]);
+  useEffect(() => {
+    scene.fog = fog;
+    return () => { scene.fog = null; };
+  }, [scene, fog]);
+  useFrame(({ camera }) => {
+    fog.density = amount / Math.max(16, camera.position.distanceTo(centre));
+  });
+  return null;
+}
+
+let hazeTexture: THREE.CanvasTexture | null = null;
+function getHazeTexture() {
+  if (hazeTexture) return hazeTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const g = canvas.getContext('2d')!;
+  const glow = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  glow.addColorStop(0, 'rgba(255,255,255,1)');
+  glow.addColorStop(0.45, 'rgba(255,255,255,0.45)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, 128, 128);
+  hazeTexture = new THREE.CanvasTexture(canvas);
+  return hazeTexture;
+}
+
+/**
+ * Light from the screen caught in the haze: a few soft, stacked glow layers
+ * in the air in front of the screen, fading with distance from it.
+ */
+export function ScreenHaze({ width, height, centre }: { width: number; height: number; centre: [number, number, number] }) {
+  const texture = getHazeTexture();
+  const layers = [
+    { z: 1.2, scale: 1.25, opacity: 0.028 },
+    { z: 3.2, scale: 1.45, opacity: 0.02 },
+    { z: 6.0, scale: 1.7, opacity: 0.014 },
+  ];
+  return (
+    <group>
+      {layers.map((layer) => (
+        <mesh key={layer.z} position={[centre[0], centre[1] - height * 0.1, centre[2] + layer.z]} raycast={() => null}>
+          <planeGeometry args={[width * layer.scale, height * layer.scale * 1.5]} />
+          <meshBasicMaterial
+            map={texture}
+            color="#ffd2a1"
+            transparent
+            opacity={layer.opacity}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            fog={false}
+            toneMapped={false}
+          />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -440,12 +532,49 @@ export function QualityGuard({ active, onSlow }: { active: boolean; onSlow: () =
 /* ----------------------------------------------------------- post-processing */
 
 /**
+ * The film grade as a 3D lookup table: warm white balance, shadows lifted
+ * towards warm brown (light caught in the haze), brighter mid-tones and a
+ * touch more colour. Applied after the tone curve; built in code.
+ */
+function makeCinemaGrade(): LookupTexture {
+  const lut = LookupTexture.createNeutral(32);
+  const data = lut.image.data as unknown as { length: number; [i: number]: number };
+  const unit = data instanceof Uint8Array ? 255 : 1;
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  for (let i = 0; i < data.length; i += 4) {
+    let r = data[i]! / unit;
+    let g = data[i + 1]! / unit;
+    let b = data[i + 2]! / unit;
+    // Warm white balance.
+    r *= 1.05;
+    b *= 0.9;
+    // Lift the blacks a little, towards warm brown.
+    r += 0.006 * (1 - r);
+    g += 0.0035 * (1 - g);
+    b += 0.002 * (1 - b);
+    // Brighter mid-tones, so the room reads without blowing out the screen.
+    r = Math.pow(clamp(r), 0.86);
+    g = Math.pow(clamp(g), 0.86);
+    b = Math.pow(clamp(b), 0.86);
+    // A little more saturation.
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    data[i] = clamp(luma + (r - luma) * 1.1) * unit;
+    data[i + 1] = clamp(luma + (g - luma) * 1.1) * unit;
+    data[i + 2] = clamp(luma + (b - luma) * 1.1) * unit;
+  }
+  lut.needsUpdate = true;
+  return lut;
+}
+
+let cinemaGrade: LookupTexture | null = null;
+
+/**
  * Camera-like finishing. "standard" keeps the cheap effects (glow, tone curve,
  * vignette, grain); "high" adds ambient occlusion (soft shadows where seats
  * meet the floor and walls meet the ceiling), 4x anti-aliasing and, from a
  * seat, depth of field focused on the screen.
  */
-export function CinemaEffects({ quality, focus }: { quality: Quality; focus: THREE.Vector3 | null }) {
+export function CinemaEffects({ quality, compact, focus }: { quality: Quality; compact: boolean; focus: THREE.Vector3 | null }) {
   const effects: ReactElement[] = [];
   if (quality === 'high')
     effects.push(<N8AO key="ao" halfRes quality="medium" aoRadius={0.9} distanceFalloff={0.6} intensity={2.4} />);
@@ -454,11 +583,12 @@ export function CinemaEffects({ quality, focus }: { quality: Quality; focus: THR
   if (quality === 'high' && focus)
     effects.push(<DepthOfField key="dof" target={focus} worldFocusRange={14} bokehScale={1.3} resolutionScale={0.5} />);
   effects.push(
-    <Bloom key="bloom" mipmapBlur intensity={0.55} luminanceThreshold={0.78} luminanceSmoothing={0.18} />,
+    <Bloom key="bloom" mipmapBlur intensity={0.7} luminanceThreshold={0.72} luminanceSmoothing={0.2} />,
     <ToneMapping key="tone" mode={ToneMappingMode.ACES_FILMIC} />,
+    <LUT key="grade" lut={(cinemaGrade ??= makeCinemaGrade())} />,
     <Vignette key="vignette" offset={0.28} darkness={0.62} />,
-    <Noise key="grain" opacity={0.02} />,
   );
+  if (!compact) effects.push(<Noise key="grain" opacity={0.02} />);
   return (
     <EffectComposer key={quality} multisampling={quality === 'high' ? 4 : 0}>
       {effects}

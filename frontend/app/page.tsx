@@ -3,18 +3,39 @@
 import dynamic from 'next/dynamic';
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { categoryColor, categoryLabel } from '../components/hall/seat-category';
+import { AccountPage, type AccountMode, type AccountValues } from '../components/site/AccountPage';
+import { Dashboard } from '../components/site/Dashboard';
+import { type Availability, Landing } from '../components/site/Landing';
+import { Ticket } from '../components/site/Ticket';
 
 // Three.js needs the browser (WebGL), and it is the heaviest part of the app:
 // load it only on the booking page and never during the server render.
 const Hall3D = dynamic(() => import('../components/hall/Hall3D'), {
   ssr: false,
-  loading: () => <div className="hall3d hall3d-loading">Setting the stage…</div>,
+  loading: () => <div className="hall3d hall3d-loading">Setting the stageâ€¦</div>,
 });
+
+function VisibleHall({ children, onUnavailable }: { children: ReactNode; onUnavailable: () => void }) {
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const open = () => { if (supportsWebGL()) setVisible(true); else onUnavailable(); };
+    if (!placeholder.current || !window.IntersectionObserver) { open(); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) { observer.disconnect(); open(); }
+    });
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [onUnavailable]);
+  return visible ? children : <div ref={placeholder} className="hall3d hall3d-loading">3D auditorium</div>;
+}
 
 function supportsWebGL(): boolean {
   try {
     const canvas = document.createElement('canvas');
-    return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    const context = canvas.getContext('webgl2');
+    context?.getExtension('WEBGL_lose_context')?.loseContext();
+    return !!context;
   } catch {
     return false;
   }
@@ -31,6 +52,7 @@ class Hall3DBoundary extends Component<{ onError: () => void; children: ReactNod
 type Event = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; maxSeatsPerBooking: number };
 type Seat = { id: string; section: string; row: string; number: number; pricePaise: number; category: 'classic' | 'prime' | 'premium' | 'recliner' | 'wheelchair' | 'companion'; state: 'available' | 'held' | 'sold' };
 type Booking = { id: string; eventId: string; status: string; expiresAt: string; amountPaise: number; seats: Seat[] };
+type DashboardBooking = Booking & { eventName: string; venue: string; startsAt: string };
 type Order = { orderId: string; amountPaise: number; currency: string };
 type Waiting = { position: number; admissionToken?: string };
 class ApiError extends Error { constructor(message: string, readonly status: number, readonly code?: string) { super(message); } }
@@ -47,7 +69,18 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export default function Home() {
+  const [page, setPage] = useState<'home' | 'login' | 'signup' | 'dashboard'>('home');
+  const [justConfirmed, setJustConfirmed] = useState(false);
+  // A seat number clicked on the ticket or the held list: the hall opens that seat.
+  const [hallSeat, setHallSeat] = useState<{ id: string; at: number } | null>(null);
+  const showSeatInHall = (seat: { id: string }) => {
+    if (webgl) setView('3d');
+    setHallSeat({ id: seat.id, at: Date.now() });
+  };
+  const [history, setHistory] = useState<DashboardBooking[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [events, setEvents] = useState<Event[]>([]);
+  const [availability, setAvailability] = useState<Record<string, Availability>>({});
   const [event, setEvent] = useState<Event | null>(null);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -65,7 +98,7 @@ export default function Home() {
   const [seatNotice, setSeatNotice] = useState('');
   const [view, setView] = useState<'3d' | 'list'>('3d');
   const [webgl, setWebgl] = useState(true);
-  useEffect(() => { if (!supportsWebGL()) { setWebgl(false); setView('list'); } }, []);
+  const showSeatList = useCallback(() => { setWebgl(false); setView('list'); }, []);
   const holdKey = useRef('');
   const paymentKey = useRef('');
   const checkoutKey = useRef('');
@@ -80,7 +113,18 @@ export default function Home() {
     catch { setError('Could not reach the booking service. Check that the API is running and try again.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void loadEvents(); const saved = sessionStorage.getItem('kursi-session'); if (saved) { try { const session = JSON.parse(saved) as { token: string; name: string }; setToken(session.token); setDisplayName(session.name); } catch { sessionStorage.removeItem('kursi-session'); } } }, [loadEvents]);
+  // Seats free per show, for the show list. Refreshed whenever you come back
+  // to the list, so it reflects bookings made in the meantime.
+  useEffect(() => {
+    if (event || page !== 'home' || !events.length) return;
+    let current = true;
+    void Promise.all(events.map(async (item) => {
+      const data = await api<{ seats: Seat[] }>(`/events/${item.id}/seats`);
+      return [item.id, { free: data.seats.filter((seat) => seat.state === 'available').length, total: data.seats.length }] as const;
+    })).then((entries) => { if (current) setAvailability(Object.fromEntries(entries)); }).catch(() => {});
+    return () => { current = false; };
+  }, [events, event, page]);
+  useEffect(() => { void loadEvents(); const saved = localStorage.getItem('kursi-session') || sessionStorage.getItem('kursi-session'); if (saved) { try { const session = JSON.parse(saved) as { token: string; name: string }; setToken(session.token); setDisplayName(session.name); } catch { localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); } } }, [loadEvents]);
   useEffect(() => {
     if (!token || !events.length || restored.current) return;
     restored.current = true;
@@ -145,7 +189,37 @@ export default function Home() {
     const data = await api<{ token: string; user: { name: string } }>('/auth/demo-session', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
     setToken(data.token); setDisplayName(data.user.name); sessionStorage.setItem('kursi-session', JSON.stringify({ token: data.token, name: data.user.name }));
   });
-  const chooseEvent = (item: Event) => { setEvent(item); setSeats([]); setSelected([]); setSeatNotice(''); setWaiting(null); setBooking(null); setOrder(null); setError(''); holdKey.current = ''; paymentKey.current = ''; checkoutKey.current = ''; };
+  // Errors propagate (with the API's code) to the account form, which shows
+  // them next to the fields. On success you go back to where you were: the
+  // show you were booking, or the home page.
+  const accountSubmit = async (mode: AccountMode, values: AccountValues) => {
+    const data = await api<{ token: string; user: { name: string } }>(`/auth/${mode}`, {
+      method: 'POST',
+      body: JSON.stringify(mode === 'signup' ? values : { email: values.email, password: values.password }),
+    });
+    sessionStorage.removeItem('kursi-session');
+    localStorage.setItem('kursi-session', JSON.stringify({ token: data.token, name: data.user.name }));
+    setToken(data.token); setDisplayName(data.user.name); setError(''); setPage('home'); restored.current = false;
+    window.scrollTo({ top: 0 });
+  };
+  const resumeBooking = (item: { id: string; eventId: string }) => run(async () => {
+    const selectedEvent = events.find(event => event.id === item.eventId);
+    if (!selectedEvent) throw new Error('This event is no longer available.');
+    const current = await api<Booking>(`/bookings/${item.id}`, { headers: { authorization: `Bearer ${token}` } });
+    sessionStorage.setItem('kursi-booking', JSON.stringify({ id: current.id, eventId: current.eventId }));
+    setEvent(selectedEvent); setBooking(current); setOrder(null); setPage('home');
+  });
+  useEffect(() => {
+    if (page !== 'dashboard' || !token) return;
+    let current = true;
+    setHistoryLoading(true); setError('');
+    api<{ bookings: DashboardBooking[] }>('/bookings', { headers: { authorization: `Bearer ${token}` } })
+      .then(result => { if (current) setHistory(result.bookings); })
+      .catch(err => { if (current) setError(err.message); })
+      .finally(() => { if (current) setHistoryLoading(false); });
+    return () => { current = false; };
+  }, [page, token]);
+  const chooseEvent = (item: Event) => { setJustConfirmed(false); setEvent(item); setSeats([]); setSelected([]); setSeatNotice(''); setWaiting(null); setBooking(null); setOrder(null); setError(''); holdKey.current = ''; paymentKey.current = ''; checkoutKey.current = ''; };
   const join = () => run(async () => { if (!event) return; setWaiting(await api<Waiting>(`/events/${event.id}/waiting-room/join`, { method: 'POST', headers: auth })); });
   const hold = () => run(async () => {
     if (!event || !chosen.length) return;
@@ -170,6 +244,9 @@ export default function Home() {
     await api(`/dev/fake-checkout/${order.orderId}`, { method: 'POST', headers: { ...auth, 'idempotency-key': checkoutKey.current }, body: JSON.stringify({ outcome }) });
     checkoutKey.current = '';
     const updated = await api<Booking>(`/bookings/${booking.id}`, { headers: auth }); setBooking(updated);
+    // Only a confirmation that happens now prints the ticket; reopening a
+    // confirmed booking later just shows it.
+    if (updated.status === 'CONFIRMED') setJustConfirmed(true);
     if (outcome === 'failed') setError('That simulated payment failed. Your hold is still active, so you can try again.');
     if (event) void refreshSeats(event.id).catch(() => {});
   });
@@ -184,25 +261,193 @@ export default function Home() {
     }
     if (event) void refreshSeats(event.id).catch(() => {});
   });
+  const pickGroup = (ids: string[]) => {
+    if (!event || booking || ids.length > event.maxSeatsPerBooking) return;
+    if (!ids.every(id => seats.some(seat => seat.id === id && seat.state === 'available'))) return;
+    holdKey.current = '';
+    setSelected(ids);
+  };
   const toggle = (seat: Seat) => { if (seat.state !== 'available' || booking) return; setSelected((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : current.length < (event?.maxSeatsPerBooking || 6) ? [...current, seat.id] : current); holdKey.current = ''; };
   const activeBooking = !!booking && ['HELD', 'PAYMENT_PENDING'].includes(booking.status) && remaining > 0;
   const leaveEvent = () => { if (activeBooking) return; sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
 
-  return <main className="shell">
-    <header className="topbar"><button className="wordmark" onClick={leaveEvent} disabled={activeBooking}>kursi<span>.</span></button><div className="top-actions"><span className="demo-pill"><span /> DEMO EXPERIENCE</span>{token ? <button className="user-pill" disabled={activeBooking} onClick={() => { sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); restored.current = false; }}> {displayName} <span> / sign out</span></button> : <span className="top-caption">A better way to be there.</span>}</div></header>
-    {!event ? <section className="landing">
-      <div className="hero"><div className="hero-copy"><div className="eyebrow"><span className="spark">✳</span> GOOD TIMES, GREAT SEATS</div><h1>Be there<br /><em>for the</em> <span>moment.</span></h1><p>Find your place in the room. Discover what&apos;s on, pick your seat, and make it a night to remember.</p><a className="button primary" href="#events">Explore events <span>✳</span></a><div className="hero-note"><div className="avatar-stack"><i>✳</i><i>♫</i><i>★</i></div><span>Made for the moments<br /><strong>worth showing up for.</strong></span></div></div><div className="hero-art" aria-hidden="true"><div className="poster-disc"/><div className="poster-copy"><small>THE FEELING OF</small><b>BEING<br />THERE<span>✳</span></b><small>LIVE IS A LITTLE DIFFERENT.</small></div><div className="poster-sticker">YOUR<br/>SEAT<br/>AWAITS <span>✦</span></div><div className="poster-foot">KURSI PRESENTS <span>THE LIVE COLLECTION / 001</span></div></div></div>
-      <div className="ticker" aria-hidden="true"><span>MAKE SOME MEMORIES</span><b>✳</b><span>THE BEST SEAT IS YOURS</span><b>✳</b><span>SHOW UP FOR THE GOOD STUFF</span><b>✳</b><span>MAKE SOME MEMORIES</span></div>
-      <section className="events" id="events"><div className="section-heading"><div><div className="eyebrow">THE LINEUP <span> / 01</span></div><h2>Find your next <em>favorite.</em></h2><p>Good stories start with a ticket. Pick a show and we&apos;ll save you a seat.</p></div><span className="section-side">CURATED FOR THE<br />MEMORY MAKERS ✳</span></div>
-      {error && <div role="alert" className="notice error">{error} <button onClick={() => { setLoading(true); void loadEvents(); }}>Try again</button></div>}
-      {loading ? <div className="empty">Finding the good stuff...</div> : events.length === 0 ? <div className="empty">No events on sale right now. Check back soon.</div> : <div className="event-grid">{events.map((item, i) => <button key={item.id} className={`event-card theme-${i % 3}`} onClick={() => chooseEvent(item)}><div className="event-art"><span className="event-label">KURSI PRESENTS</span><span className="event-art-title">{item.name}</span><span className="event-art-bottom">A MOMENT WORTH KEEPING <span>NO. {String(i + 1).padStart(2, '0')}</span></span></div><div className="event-detail"><div className="event-date">{date(item.startsAt, { day: '2-digit', month: 'short' }).toUpperCase()}</div><div><h3>{item.name}</h3><p>{item.venue} · {date(item.startsAt, { hour: 'numeric', minute: '2-digit' })}</p></div><span className="event-icon">✳</span></div></button>)}</div>}</section>
-      <div className="bottom-banner"><span>THE SHOW IS BETTER WITH YOU THERE.</span><b>See you in the crowd. ✳</b></div>
-    </section> : <section className="booking-page"><button className="back" onClick={leaveEvent} disabled={activeBooking}>← All events</button><div className="booking-header"><div><div className="eyebrow"><span className="spark">✳</span> LET&apos;S GET YOU IN</div><h1>{event.name}<span>.</span></h1><p>{event.venue} <span>·</span> {date(event.startsAt, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</p></div><div className="step-indicator"><span className="active">01 <b>YOUR SEATS</b></span><span className={booking ? 'active' : ''}>02 <b>CHECKOUT</b></span><span className={booking?.status === 'CONFIRMED' ? 'active' : ''}>03 <b>YOU&apos;RE IN</b></span></div></div>
-      {error && <div role="alert" className="notice error">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
-      {seatNotice && <div role="status" className="notice seat-notice">{seatNotice}<button onClick={() => setSeatNotice('')}>Dismiss</button></div>}
-      {!token ? <div className="login-card"><div className="round-icon">✳</div><div className="eyebrow">FIRST THINGS FIRST</div><h2>What should we<br /><em>call you?</em></h2><p>Enter your name to start a private demo session. No password or payment details are needed.</p><form onSubmit={(e) => { e.preventDefault(); login(); }}><label htmlFor="name">YOUR NAME</label><div className="login-input"><input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. alex" minLength={2} maxLength={40} required /><button className="button primary" disabled={busy}>Let&apos;s go ✳</button></div></form></div> : event.highDemand && !waiting?.admissionToken && !booking ? <div className="login-card"><div className="round-icon">✳</div><div className="eyebrow">A LITTLE ANTICIPATION</div><h2>Good things are<br /><em>worth the wait.</em></h2><p>{waiting ? `You're number ${waiting.position} in line. Keep this page open; we’ll let you in when it’s your turn.` : 'This is a popular one. Join the waiting room and we’ll save your place in line.'}</p>{!waiting && <button className="button primary" disabled={busy} onClick={join}>Join the waiting room ✳</button>}</div> : <div className="booking-layout"><div className="seat-panel"><div className="panel-heading"><div><div className="eyebrow">THE BEST VIEW IS YOURS</div><h2>Pick your <em>spot.</em></h2><p>Choose up to {event.maxSeatsPerBooking} seats. Click any seat in the hall to see the view from it. Your hold countdown starts when you reserve your seats.</p></div><div className="seat-controls"><span className={`live-indicator ${liveStatus}`} role="status"><i />{liveStatus === 'live' ? 'Live seat updates' : liveStatus === 'reconnecting' ? 'Reconnecting - checking periodically' : 'Connecting to live updates'}</span><div className="view-toggle" role="group" aria-label="How to show the seats">{webgl && <button aria-pressed={view === '3d'} onClick={() => setView('3d')}>3D hall</button>}<button aria-pressed={view === 'list'} onClick={() => setView('list')}>Seat list</button></div></div></div><div className="category-strip" aria-label="Seat categories">{categories.map(({ category, min, max }) => <div key={category} className="category-item"><strong><i style={{ background: categoryColor(category) }} />{categoryLabel(category)}</strong><span>{min === max ? money(min) : `${money(min)} - ${money(max)}`}</span></div>)}</div>{view === '3d' && webgl ? (seats.length === 0 ? <div className="hall3d hall3d-loading">Loading seats…</div> : <Hall3DBoundary onError={() => { setWebgl(false); setView('list'); }}><Hall3D seats={seats} selectedIds={selected} ownSeatIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} formatPrice={money} /></Hall3DBoundary>) : <><div className="legend"><span><i className="legend-available"/> Available</span><span><i className="legend-selected"/> Selected</span><span><i className="legend-unavailable"/> Unavailable</span></div><div className="stage">THE STAGE <span>✳</span></div><div className="seat-map">{seats.length === 0 ? <div className="empty">Loading seats...</div> : sections.map((section) => <div className="seat-section" key={section}><div className="seat-section-head"><strong>SECTION {section}</strong><span>{money(seats.find((s) => s.section === section)?.pricePaise || 0)} / SEAT</span></div>{[...new Set(seats.filter((s) => s.section === section).map((s) => s.row))].map((row) => <div className="seat-row" key={row}><span className="row-label">{row}</span><span className="row-category">{categoryLabel(seats.find((seat) => seat.section === section && seat.row === row)?.category || 'classic')}</span><div className="seat-list">{seats.filter((s) => s.section === section && s.row === row).map((seat) => <button key={seat.id} className={`seat ${seat.state !== 'available' ? 'unavailable' : ''} ${selected.includes(seat.id) ? 'selected' : ''}`} disabled={seat.state !== 'available' || !!booking} aria-label={`${categoryLabel(seat.category || 'classic')}, section ${section}, row ${row}, seat ${seat.number}, ${seat.state}`} aria-pressed={selected.includes(seat.id)} onClick={() => toggle(seat)}>{seat.number}</button>)}</div></div>)}</div>)}</div></>}</div>
-      <aside className="summary"><div className="summary-top"><div className="eyebrow">YOUR NIGHT OUT</div><h2>{booking?.status === 'CONFIRMED' ? <>You&apos;re <em>in.</em></> : <>The <em>details.</em></>}</h2></div><div className="summary-event"><div className="mini-poster">✳</div><div><strong>{event.name}</strong><p>{event.venue}</p><span>{date(event.startsAt, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div></div><div className="dashed"/>{booking ? <><div className="summary-label">YOUR BOOKING <span>{booking.seats.length} SEAT{booking.seats.length === 1 ? '' : 'S'}</span></div><div className="selection-list">{booking.seats.map((seat) => <div key={seat.id}>Section {seat.section} · {seat.row}{seat.number} <strong>{money(seat.pricePaise)}</strong></div>)}</div><div className="total"><span>Total</span><strong>{money(booking.amountPaise)}</strong></div>{booking.status === 'CONFIRMED' ? <div className="confirmation"><div className="ticket-header"><span>ADMIT {booking.seats.length}</span><span>SIMULATED BOOKING</span></div><b>All yours!</b><p>Your demo booking is confirmed. We&apos;ll see you there.</p><div className="ticket-event">{event.name}<small>{event.venue}</small></div><div className="ticket-bottom"><small>BOOKING {booking.id.slice(0, 8).toUpperCase()}</small><span aria-hidden="true" className="ticket-bars" /></div></div> : <><div className="timer">◷ Hold expires in <strong>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</strong></div>{!order ? <button className="button primary wide" disabled={busy || remaining === 0} onClick={startPayment}>Continue to checkout ✳</button> : <><p className="demo-note">This is a simulated payment. No money will be charged.</p><button className="button primary wide" disabled={busy || remaining === 0} onClick={() => checkout('captured')}>Simulate payment ✳</button><button className="text-button" disabled={busy || remaining === 0} onClick={() => checkout('failed')}>Simulate a failed payment</button></>}{order && <button className="text-button" disabled={busy} onClick={refreshBooking}>Refresh booking status</button>}{booking.status === 'HELD' && <button className="text-button" disabled={busy} onClick={cancel}>Release my seats</button>}{remaining === 0 && <button className="text-button" onClick={() => { sessionStorage.removeItem('kursi-booking'); setBooking(null); setOrder(null); void refreshSeats(event.id); }}>Hold expired · choose again</button>}</>}</> : <><div className="summary-label">YOUR SEATS <span>{chosen.length} / {event.maxSeatsPerBooking}</span></div>{chosen.length ? <div className="selection-list">{chosen.map((seat) => <div key={seat.id}>Section {seat.section} · {seat.row}{seat.number}<strong>{money(seat.pricePaise)}</strong></div>)}</div> : <div className="no-selection"><span>✳</span><p>No seats picked yet.<br />The best ones are waiting.</p></div>}<div className="total"><span>Total</span><strong>{money(total)}</strong></div><button className="button primary wide" disabled={busy || !chosen.length || event.status !== 'on_sale'} onClick={hold}>Hold my seats ✳</button><p className="fine-print">Seats are reserved only after you confirm your selection.</p></>}</aside></div>}
-    </section>}
-    <footer><span className="footer-logo">kursi<span>.</span></span><p>Made for the moments that move you.</p><span>A BOOKING SYSTEM DEMO · NO REAL PAYMENTS</span></footer>
+  const step = booking?.status === 'CONFIRMED' ? 3 : booking ? 2 : 1;
+  const showList = () => { leaveEvent(); setPage('home'); setError(''); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); };
+  return <main className={`shell page-${event && page === 'home' ? 'booking' : page}`}>
+    <header className="topbar">
+      <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); window.scrollTo({ top: 0 }); }} disabled={activeBooking} aria-label="Kursi home">kursi</button>
+      <nav className="top-actions" aria-label="Account">
+        <button className="nav-link" disabled={activeBooking} onClick={showList}>Shows</button>
+        {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
+          : <><button className="nav-link" aria-current={page === 'login' ? 'page' : undefined} onClick={() => { setPage('login'); setError(''); }}>Log in</button><button className="btn btn-outline nav-signup" onClick={() => { setPage('signup'); setError(''); }}>Create account</button></>}
+      </nav>
+    </header>
+    {page === 'login' || page === 'signup' ? (
+      <AccountPage mode={page} onModeChange={(mode) => setPage(mode)} onSubmit={accountSubmit} onBack={showList} />
+    ) : page === 'dashboard' ? (
+      <Dashboard name={displayName} bookings={history} loading={historyLoading} error={error} busy={busy} onOpen={resumeBooking} onFindShow={showList} />
+    ) : !event ? (
+      <Landing shows={events} availability={availability} loading={loading} error={error} onRetry={() => { setLoading(true); void loadEvents(); }} onChoose={(item) => { chooseEvent(item as Event); window.scrollTo({ top: 0 }); }} />
+    ) : (
+      <section className="booking-page" aria-labelledby="booking-title">
+        <button className="back" onClick={leaveEvent} disabled={activeBooking}>Back to shows</button>
+        <header className="booking-header">
+          <div>
+            <h1 id="booking-title">{event.name}</h1>
+            <p>{event.venue}, {date(event.startsAt, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>
+          </div>
+          <ol className="steps" aria-label="Booking steps">
+            {['Choose seats', 'Pay', 'Done'].map((label, i) => (
+              <li key={label} className={i + 1 < step ? 'is-done' : i + 1 === step ? 'is-current' : ''} aria-current={i + 1 === step ? 'step' : undefined}>
+                <span aria-hidden="true">{i + 1}</span>{label}
+              </li>
+            ))}
+          </ol>
+        </header>
+        {error && <div role="alert" className="notice error">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
+        {seatNotice && <div role="status" className="notice seat-notice">{seatNotice}<button onClick={() => setSeatNotice('')}>Dismiss</button></div>}
+
+        {!token ? (
+          <div className="gate">
+            <h2>What should we call you?</h2>
+            <p>Your name goes on the booking. This is a demo, so there&apos;s no password and no real payment.</p>
+            <form onSubmit={(e) => { e.preventDefault(); login(); }}>
+              <label htmlFor="name">Your name</label>
+              <div className="login-input">
+                <input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. alex" minLength={2} maxLength={40} required autoComplete="name" />
+                <button className="btn btn-brass" disabled={busy}>Start booking</button>
+              </div>
+            </form>
+            <p className="gate-alt">Have an account? <button className="link-button" onClick={() => { setPage('login'); setError(''); }}>Log in</button> and this show stays open.</p>
+          </div>
+        ) : event.highDemand && !waiting?.admissionToken && !booking ? (
+          <div className="gate">
+            <h2>{waiting ? `You're number ${waiting.position} in the queue` : 'This show is popular'}</h2>
+            <p>{waiting ? 'Keep this page open. When itâ€™s your turn, the seat map opens here by itself.' : 'Join the queue and youâ€™ll choose seats when itâ€™s your turn. Your place is kept while this page stays open.'}</p>
+            {!waiting && <button className="btn btn-brass" disabled={busy} onClick={join}>Join the queue</button>}
+          </div>
+        ) : (
+          <div className="booking-layout">
+            <div className="seat-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Choose your seats</h2>
+                  <p>Pick up to {event.maxSeatsPerBooking} seats. Click any seat in the hall to see the screen from it. Nothing is held until you press Hold these seats.</p>
+                </div>
+                <div className="seat-controls">
+                  <span className={`live-indicator ${liveStatus}`} role="status"><i />{liveStatus === 'live' ? 'Live seat updates' : liveStatus === 'reconnecting' ? 'Reconnecting, checking every few seconds' : 'Connecting to live updates'}</span>
+                  <div className="view-toggle" role="group" aria-label="How to show the seats">
+                    {webgl && <button aria-pressed={view === '3d'} onClick={() => setView('3d')}>3D hall</button>}
+                    <button aria-pressed={view === 'list'} onClick={() => setView('list')}>Seat list</button>
+                  </div>
+                </div>
+              </div>
+              <div className="category-strip" aria-label="Seat categories">
+                {categories.map(({ category, min, max }) => (
+                  <div key={category} className="category-item"><strong><i style={{ background: categoryColor(category) }} />{categoryLabel(category)}</strong><span>{min === max ? money(min) : `${money(min)} to ${money(max)}`}</span></div>
+                ))}
+              </div>
+              {view === '3d' && webgl ? (
+                seats.length === 0 ? <div className="hall3d hall3d-loading">Loading seatsâ€¦</div> : (
+                  <VisibleHall key={event.id} onUnavailable={showSeatList}>
+                    <Hall3DBoundary onError={showSeatList}>
+                      <Hall3D seats={seats} selectedIds={selected} ownSeatIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} onGroup={pickGroup} formatPrice={money} showSeat={hallSeat} />
+                    </Hall3DBoundary>
+                  </VisibleHall>
+                )
+              ) : (
+                <>
+                  <div className="legend"><span><i className="legend-available" /> Available</span><span><i className="legend-selected" /> Chosen</span><span><i className="legend-unavailable" /> Taken</span></div>
+                  <div className="stage">Screen</div>
+                  <div className="seat-map">
+                    {seats.length === 0 ? <div className="empty">Loading seatsâ€¦</div> : sections.map((section) => (
+                      <div className="seat-section" key={section}>
+                        <div className="seat-section-head"><strong>Section {section}</strong><span>{money(seats.find((s) => s.section === section)?.pricePaise || 0)} per seat</span></div>
+                        {[...new Set(seats.filter((s) => s.section === section).map((s) => s.row))].map((row) => (
+                          <div className="seat-row" key={row}>
+                            <span className="row-label">{row}</span>
+                            <span className="row-category">{categoryLabel(seats.find((seat) => seat.section === section && seat.row === row)?.category || 'classic')}</span>
+                            <div className="seat-list">
+                              {seats.filter((s) => s.section === section && s.row === row).map((seat) => (
+                                <button key={seat.id} className={`seat ${seat.state !== 'available' ? 'unavailable' : ''} ${selected.includes(seat.id) ? 'selected' : ''}`} disabled={seat.state !== 'available' || !!booking}
+                                  aria-label={`${categoryLabel(seat.category || 'classic')}, section ${section}, row ${row}, seat ${seat.number}, ${seat.state === 'available' ? 'available' : 'taken'}`} aria-pressed={selected.includes(seat.id)} onClick={() => toggle(seat)}>{seat.number}</button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <aside className="summary" aria-label="Your booking">
+              {booking?.status === 'CONFIRMED' ? (
+                <>
+                  <h2>You&apos;re booked</h2>
+                  <p className="summary-lead">Your seats are confirmed. This is a demo, so no money was taken.</p>
+                  <Ticket ticket={{ ...booking, eventName: event.name, venue: event.venue, startsAt: event.startsAt }} printing={justConfirmed} onSeat={webgl ? showSeatInHall : undefined} />
+                  {webgl && <p className="summary-hint">Tap a seat number to see your view in the hall.</p>}
+                  <button className="btn btn-outline wide summary-more" onClick={() => { setPage('dashboard'); setError(''); }}>See all my tickets</button>
+                </>
+              ) : (
+                <>
+                  <h2>{booking ? (remaining > 0 ? 'Your seats are held' : 'Your hold ended') : 'Your seats'}</h2>
+                  <div className="summary-event">
+                    <div className="mini-poster" aria-hidden="true" />
+                    <div><strong>{event.name}</strong><p>{event.venue}</p><span>{date(event.startsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span></div>
+                  </div>
+                  <div className="dashed" />
+                  {booking ? (
+                    <>
+                      <div className="summary-label">Held seats <span>{booking.seats.length}</span></div>
+                      <div className="selection-list">{booking.seats.map((seat) => <div key={seat.id}>
+                        {webgl ? <button type="button" className="ticket-seat" onClick={() => showSeatInHall(seat)} aria-label={`Show section ${seat.section}, row ${seat.row}, seat ${seat.number} in the hall`}>Section {seat.section}, {seat.row}{seat.number}</button> : <>Section {seat.section}, {seat.row}{seat.number}</>}
+                        <strong>{money(seat.pricePaise)}</strong></div>)}</div>
+                      <div className="total"><span>Total</span><strong>{money(booking.amountPaise)}</strong></div>
+                      {remaining > 0 ? (
+                        <>
+                          <div className="timer" role="timer" aria-live="off">Held for you for <strong>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</strong></div>
+                          {!order ? (
+                            <button className="btn btn-brass wide" disabled={busy} onClick={startPayment}>Continue to payment</button>
+                          ) : (
+                            <>
+                              <p className="demo-note">This is a pretend payment. No money is taken.</p>
+                              <button className="btn btn-brass wide" disabled={busy} onClick={() => checkout('captured')}>Pay {money(booking.amountPaise)}</button>
+                              <button className="text-button" disabled={busy} onClick={() => checkout('failed')}>Try a failed payment</button>
+                            </>
+                          )}
+                          {order && <button className="text-button" disabled={busy} onClick={refreshBooking}>Check payment status</button>}
+                          {booking.status === 'HELD' && <button className="text-button" disabled={busy} onClick={cancel}>Release these seats</button>}
+                        </>
+                      ) : (
+                        <>
+                          <p className="summary-lead">These seats are back on sale. Choose again to book.</p>
+                          <button className="btn btn-brass wide" onClick={() => { sessionStorage.removeItem('kursi-booking'); setBooking(null); setOrder(null); void refreshSeats(event.id); }}>Choose seats again</button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="summary-label">Chosen <span>{chosen.length} of {event.maxSeatsPerBooking}</span></div>
+                      {chosen.length ? (
+                        <div className="selection-list">{chosen.map((seat) => <div key={seat.id}>Section {seat.section}, {seat.row}{seat.number}<strong>{money(seat.pricePaise)}</strong></div>)}</div>
+                      ) : (
+                        <p className="no-selection">No seats chosen yet. Click a seat in the hall to see its view, then choose it.</p>
+                      )}
+                      <div className="total"><span>Total</span><strong>{money(total)}</strong></div>
+                      <button className="btn btn-brass wide" disabled={busy || !chosen.length || event.status !== 'on_sale'} onClick={hold}>Hold these seats</button>
+                      <p className="fine-print">Held seats are kept for you while you pay. Nobody else can take them.</p>
+                    </>
+                  )}
+                </>
+              )}
+            </aside>
+          </div>
+        )}
+      </section>
+    )}
+    <footer className="site-footer"><span className="footer-logo">kursi</span><p>Kursi is a demo booking system. Payments are simulated and no money is taken.</p></footer>
   </main>;
 }

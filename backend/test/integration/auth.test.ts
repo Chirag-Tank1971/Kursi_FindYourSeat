@@ -14,6 +14,38 @@ describe('dev login and authentication', () => {
   beforeEach(() => resetDatabase(deps.db));
   afterAll(() => deps.close());
 
+  it('registers and authenticates an account without exposing another user’s bookings', async () => {
+    const first = await request(app)
+      .post('/auth/signup')
+      .send({ name: 'Asha', email: 'ASHA@example.com', password: 'correct horse battery' });
+    expect(first.status).toBe(201);
+    const login = await request(app)
+      .post('/auth/login')
+      .send({ email: 'asha@example.com', password: 'correct horse battery' });
+    expect(login.status).toBe(200);
+    expect(login.body.user.id).toBe(first.body.user.id);
+    expect(
+      (
+        await request(app)
+          .post('/auth/login')
+          .send({ email: 'asha@example.com', password: 'incorrect password' })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post('/auth/signup')
+          .send({ name: 'Asha', email: 'asha@example.com', password: 'correct horse battery' })
+      ).status,
+    ).toBe(409);
+    const bookings = await request(app)
+      .get('/bookings')
+      .set('authorization', `Bearer ${login.body.token}`);
+    expect(bookings.status).toBe(200);
+    expect(bookings.body.bookings).toEqual([]);
+    expect((await request(app).get('/bookings')).status).toBe(401);
+  });
+
   it('creates the user on first login and returns a bearer token', async () => {
     const res = await request(app).post('/auth/dev-login').send({ name: 'asha' });
     expect(res.status).toBe(200);

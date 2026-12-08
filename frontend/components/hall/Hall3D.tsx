@@ -22,19 +22,21 @@
  *   the hall is off-screen; reduced motion shows a still and renders on demand.
  */
 
-import { CameraControls, CameraControlsImpl, Html } from '@react-three/drei';
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { CameraControls, CameraControlsImpl } from '@react-three/drei';
+import { addAfterEffect, Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { computeHallLayout, HALL, type HallLayout, type SeatPlacement } from './seat-layout';
+import { bestViewZone, computeHallLayout, findTogether, groupScore, seatScore, HALL, SCORE, type HallLayout, type SeatPlacement, type SeatScore } from './seat-layout';
 import { categoryColor, categoryLabel } from './seat-category';
 import {
   CinemaEffects,
   FILM_CREDIT,
   FilmScreen,
+  HallHaze,
   QualityGuard,
+  ScreenHaze,
   SoftReflections,
   useCinemaTextures,
   WallWashes,
@@ -79,7 +81,14 @@ export interface Hall3DProps {
   canSelect: boolean;
   maxSeats: number;
   onToggle: (seat: HallSeat) => void;
+  onGroup: (ids: string[]) => void;
   formatPrice: (paise: number) => string;
+  /**
+   * Ask the hall to scroll into view and open the view from this seat (e.g.
+   * a seat number clicked on the ticket). `at` makes a repeat click a new
+   * request.
+   */
+  showSeat?: { id: string; at: number } | null;
 }
 
 const ACTION = CameraControlsImpl.ACTION;
@@ -93,13 +102,13 @@ function HouseLights({ seated, reducedMotion }: { seated: boolean; reducedMotion
   useFrame((_, delta) => {
     if (!ambient.current || !key.current) return;
     const amount = reducedMotion ? 1 : 1 - Math.exp(-3 * Math.min(delta, 0.1));
-    const targetAmbient = seated ? 0.25 : 0.55;
-    const targetKey = seated ? 0.18 : 0.5;
+    const targetAmbient = seated ? 0.42 : 0.85;
+    const targetKey = seated ? 0.22 : 0.55;
     ambient.current.intensity = THREE.MathUtils.lerp(ambient.current.intensity, targetAmbient, amount);
     key.current.intensity = THREE.MathUtils.lerp(key.current.intensity, targetKey, amount);
     if (Math.abs(ambient.current.intensity - targetAmbient) > 0.002 || Math.abs(key.current.intensity - targetKey) > 0.002) invalidate();
   });
-  return <><hemisphereLight ref={ambient} args={['#e9ddd2', '#1a1517', 0.55]} /><ambientLight intensity={0.12} /><directionalLight ref={key} position={[0, 30, 40]} intensity={0.5} color="#fff2e2" /></>;
+  return <><hemisphereLight ref={ambient} args={['#ffe0c0', '#2b1c15', 0.85]} /><ambientLight intensity={0.1} color="#ffdcc0" /><directionalLight ref={key} position={[0, 30, 40]} intensity={0.55} color="#ffd6a8" /></>;
 }
 
 const SEAT_COLORS = {
@@ -108,18 +117,34 @@ const SEAT_COLORS = {
   taken: '#3d3a3b',
 };
 const COLORS = {
-  background: '#0c0b0c',
+  background: '#0e0a09',
   carpet: '#211c1e',
-  wall: '#1b1819',
-  panel: '#2b2527',
-  ceiling: '#121012',
+  wall: '#2b211d',
+  panel: '#3b2c25',
+  ceiling: '#171210',
   frame: '#1a191b',
   warm: '#ffc27a',
   available: new THREE.Color(SEAT_COLORS.available),
+  suggested: new THREE.Color('#ffbd60'),
   mine: new THREE.Color(SEAT_COLORS.mine),
   taken: new THREE.Color(SEAT_COLORS.taken),
   white: new THREE.Color('#ffffff'),
 };
+/** Status dots above the seats (unlit, so these are the colours you see). */
+const PIP_BEST = '#f2b64a';
+const PIP = {
+  available: new THREE.Color('#ff4655'),
+  /** Free seats in the best-view zone: gold, so the zone reads at a glance. */
+  best: new THREE.Color(PIP_BEST),
+  /** "Best seats" picks: near-white, and they also get the floor markers. */
+  suggested: new THREE.Color('#fff4dc'),
+  mine: new THREE.Color('#e4ff6e'),
+  taken: new THREE.Color('#646062'),
+  takenHover: new THREE.Color('#9a9496'),
+};
+const PIP_RADIUS = 0.14;
+/** Above the tallest seat back, so a dot is never hidden by the row in front. */
+const PIP_HEIGHT = 1.5;
 
 /* --------------------------------------------------------------- camera poses */
 
@@ -134,7 +159,7 @@ const CAMERA_FOV = 48;
  * every seat and the screen are in frame, so a short, wide canvas (a laptop
  * with the page scrolled) or a tall phone both show the whole hall.
  */
-function overviewPose(layout: HallLayout, aspect: number) {
+function overviewPose(layout: HallLayout, aspect: number, leftInset = 0) {
   // What must be visible: the seating block (floor to seat-back height) and
   // the screen.
   let minX = Infinity;
@@ -155,17 +180,55 @@ function overviewPose(layout: HallLayout, aspect: number) {
       new THREE.Vector3(x, last.floorY + 1.2, last.z + 0.8),
     );
   }
+  // The lower part of the screen is enough to say "screen this way"; fitting
+  // all of it would shrink the seats you are trying to click.
   for (const x of [-screen.width / 2, screen.width / 2])
-    points.push(new THREE.Vector3(x, screen.bottom, screen.z), new THREE.Vector3(x, screen.bottom + screen.height, screen.z));
+    points.push(new THREE.Vector3(x, screen.bottom, screen.z), new THREE.Vector3(x, screen.bottom + screen.height * 0.4, screen.z));
 
-  // Fixed viewing angle (about 28° down), the classic seat-map look.
-  const direction = new THREE.Vector3(0, layout.ceilingY + 7.5, layout.backZ / 2 + 9).normalize();
+  // Fixed viewing angle (about 36° down): steep enough to see into the rows
+  // and pick a seat, shallow enough to still feel like a room.
+  const elevation = aspect < 1 ? 1.75 : 1.35;
+  const direction = new THREE.Vector3(0, (layout.ceilingY + 7.5) * elevation, layout.backZ / 2 + 9).normalize();
   const target = new THREE.Vector3(0, 1.5, (first.z + last.z) / 2);
+  return fitPose(points, direction, target, aspect, 0.7, 'centre', leftInset);
+}
+
+/**
+ * Close-up of one block of seats (a price section), from behind and above so
+ * you look down into its rows with the screen ahead.
+ */
+function sectionPose(layout: HallLayout, aspect: number, seats: readonly SeatPlacement[], leftInset = 0) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, low = Infinity, high = -Infinity;
+  for (const seat of seats) {
+    const [x, y, z] = seat.position;
+    minX = Math.min(minX, x - 0.45); maxX = Math.max(maxX, x + 0.45);
+    minZ = Math.min(minZ, z - 0.6); maxZ = Math.max(maxZ, z + 0.8);
+    low = Math.min(low, y); high = Math.max(high, y);
+  }
+  if (!Number.isFinite(minX)) return overviewPose(layout, aspect, leftInset);
+  const points: THREE.Vector3[] = [];
+  for (const x of [minX, maxX])
+    for (const [z, y] of [[minZ, low], [maxZ, high], [maxZ, high + 1.2]] as const)
+      points.push(new THREE.Vector3(x, y, z));
+  // About 45° down: steeper than the overview, so rows don't hide each other.
+  const direction = new THREE.Vector3(0, aspect < 1 ? 1.35 : 1, 1).normalize();
+  const target = new THREE.Vector3((minX + maxX) / 2, (low + high) / 2 + 0.6, (minZ + maxZ) / 2);
+  // Seats at the bottom of the frame, the hall and screen ahead of them above:
+  // centring left an empty band of floor behind the back row.
+  return fitPose(points, direction, target, aspect, 0.7, 'bottom', leftInset);
+}
+
+/**
+ * Back the camera off along `direction` until every point is in frame, then
+ * re-centre and fit again. `top` leaves room for the overlays along the top.
+ */
+function fitPose(points: THREE.Vector3[], direction: THREE.Vector3, target: THREE.Vector3, aspect: number, top: number, anchor: 'centre' | 'bottom' = 'centre', leftInset = 0) {
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.05, 500);
-  // Room for the overlays: buttons and hint along the top, credit at the bottom.
-  const top = 0.7;
+  // Room for the overlays: buttons and hint along the top, credit at the bottom,
+  // and the section switcher down the left (`leftInset`, in screen units 0-2).
   const bottom = -0.9;
-  const side = 0.94;
+  const right = 0.94;
+  const left = -0.94 + leftInset;
   const projected = new THREE.Vector3();
 
   const place = (distance: number) => {
@@ -174,21 +237,23 @@ function overviewPose(layout: HallLayout, aspect: number) {
     camera.updateMatrixWorld();
     let lo = Infinity;
     let hi = -Infinity;
-    let wide = 0;
+    let xlo = Infinity;
+    let xhi = -Infinity;
     for (const p of points) {
       projected.copy(p).project(camera);
       lo = Math.min(lo, projected.y);
       hi = Math.max(hi, projected.y);
-      wide = Math.max(wide, Math.abs(projected.x));
+      xlo = Math.min(xlo, projected.x);
+      xhi = Math.max(xhi, projected.x);
     }
-    return { lo, hi, wide };
+    return { lo, hi, xlo, xhi };
   };
 
   // Back off from close in until everything fits.
   const fitDistance = () => {
     let distance = 6;
     let fit = place(distance);
-    while ((fit.hi > top || fit.lo < bottom || fit.wide > side) && distance < 400) {
+    while ((fit.hi > top || fit.lo < bottom || fit.xlo < left || fit.xhi > right) && distance < 400) {
       distance *= 1.02;
       fit = place(distance);
     }
@@ -199,10 +264,16 @@ function overviewPose(layout: HallLayout, aspect: number) {
   for (let round = 0; round < 4; round++) {
     // Slide the aim so the hall sits in the middle of the free space, then
     // fit again (closer, now that the margins are balanced).
-    const offset = (fit.hi + fit.lo) / 2 - (top + bottom) / 2;
+    const offset = anchor === 'bottom' ? fit.lo - bottom : (fit.hi + fit.lo) / 2 - (top + bottom) / 2;
     const halfHeight = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2)) * distance;
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     target.addScaledVector(up, offset * halfHeight);
+    // Sideways too, into the middle of the space the overlays leave free.
+    if (leftInset) {
+      const across = (fit.xhi + fit.xlo) / 2 - (left + right) / 2;
+      const sideways = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+      target.addScaledVector(sideways, across * halfHeight * aspect);
+    }
     ({ distance, fit } = fitDistance());
   }
   return { position: camera.position.clone(), target };
@@ -365,6 +436,63 @@ function makeSurfaceTexture(kind: 'carpet' | 'panel'): THREE.CanvasTexture {
   return texture;
 }
 
+/**
+ * The light an LED strip under a step edge throws on the step below:
+ * brightest at the edge (top of the texture), fading forward and at the ends.
+ */
+function makeStepPool(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d')!;
+  const image = g.createImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const along = Math.abs(x - w / 2) / (w / 2);
+      const forward = y / h;
+      const alpha = Math.pow(1 - forward, 2.2) * Math.max(0, 1 - Math.pow(along, 4));
+      const i = (y * w + x) * 4;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = 255;
+      image.data[i + 3] = Math.round(255 * alpha);
+    }
+  g.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Two warm spotlights from the ceiling grazing down the side curtains. */
+function CurtainLights({ halfWidth, ceilingY, screenWidth }: { halfWidth: number; ceilingY: number; screenWidth: number }) {
+  const inner = screenWidth / 2 + 0.2;
+  const x = inner + Math.max(0.6, halfWidth - inner) / 2;
+  const targets = useMemo(() => [-1, 1].map((side) => {
+    const target = new THREE.Object3D();
+    target.position.set(side * x, ceilingY * 0.3, 0.3);
+    return target;
+  }), [x, ceilingY]);
+  return (
+    <>
+      {targets.map((target, i) => (
+        <group key={i}>
+          <primitive object={target} />
+          <spotLight
+            position={[target.position.x, ceilingY - 0.3, 3.2]}
+            target={target}
+            color="#ffbf85"
+            intensity={45}
+            distance={22}
+            decay={2}
+            angle={0.42}
+            penumbra={0.9}
+          />
+        </group>
+      ))}
+    </>
+  );
+}
+
 /* ---------------------------------------------------------------------- room */
 
 function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: {
@@ -382,6 +510,8 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
   const film = useMemo(makeFilmFrame, []);
   const screenGlow = useMemo(makeScreenGlow, []);
   const exitSign = useMemo(makeExitSign, []);
+  const stepPool = useMemo(makeStepPool, []);
+  useEffect(() => () => stepPool.dispose(), [stepPool]);
   const carpetTexture = useMemo(() => makeSurfaceTexture('carpet'), []);
   const panelTexture = useMemo(() => makeSurfaceTexture('panel'), []);
   useEffect(() => () => film.dispose(), [film]);
@@ -427,7 +557,7 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
           sconces.push(new THREE.Matrix4().compose(
             new THREE.Vector3(side * (hw - 0.1), bottom + (top - bottom) * 0.3, z - 0.07),
             new THREE.Quaternion(),
-            new THREE.Vector3(0.08, 0.42, 0.1),
+            new THREE.Vector3(1, 1, 1),
           ));
       }
     }
@@ -436,7 +566,17 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
     const geometry = worldUVs(merge(list.map((m) => new THREE.BoxGeometry().applyMatrix4(m))));
     // Each sconce throws a soft cone of light up and down the panel face.
     const washes = sconces.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
-    return { geometry, sconces, washes };
+    // Tall linear sconces: a brass backplate and a glowing diffuser in front.
+    const plates = washes.map((p) => new THREE.Matrix4().compose(
+      new THREE.Vector3(Math.sign(p.x) * (hw - 0.075), p.y, p.z), new THREE.Quaternion(), new THREE.Vector3(0.03, 0.95, 0.14)));
+    const diffusers = washes.map((p) => new THREE.Matrix4().compose(
+      new THREE.Vector3(Math.sign(p.x) * (hw - 0.1), p.y, p.z), new THREE.Quaternion(), new THREE.Vector3(0.045, 0.8, 0.05)));
+    // Real light from up to eight of them (evenly spread), so the seats next
+    // to the walls catch warm light as in a real hall. Point lights cost per
+    // pixel, so not one per fixture.
+    const step = Math.max(1, Math.ceil(washes.length / 8));
+    const lamps = washes.filter((_, i) => i % step === 0).map((p) => new THREE.Vector3(Math.sign(p.x) * (hw - 0.7), p.y, p.z));
+    return { geometry, washes, plates, diffusers, lamps };
   }, [layout, hw, backZ, ceilingY]);
   useEffect(() => () => panels.geometry.dispose(), [panels]);
 
@@ -446,7 +586,11 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
   // without painting the floor.
   const stepLights = useMemo(() => {
     const matrices: THREE.Matrix4[] = [];
+    const wornCarpet: THREE.Matrix4[] = [];
+    const alongFloor = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
     const colors: THREE.Color[] = [];
+    const pools: THREE.Matrix4[] = [];
+    const poolColors: THREE.Color[] = [];
     const warm = new THREE.Color(COLORS.warm);
     for (const zone of layout.zones)
       for (let r = zone.firstRow; r < zone.firstRow + zone.rowCount; r++) {
@@ -455,15 +599,30 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
         // > 1 on purpose: unlit and not tone-mapped, so the LED blooms softly.
         const color = (category ? warm.clone().lerp(new THREE.Color(categoryColor(category)), 0.65) : warm.clone()).multiplyScalar(2.2);
         for (const x of zone.aisles) {
+          const from = row.z - HALL.rowPitch / 2;
+          const to = layout.rows[r + 1] ? layout.rows[r + 1]!.z - HALL.rowPitch / 2 : layout.backZ;
+          wornCarpet.push(new THREE.Matrix4().compose(new THREE.Vector3(x, row.floorY + 0.003, (from + to) / 2),
+            alongFloor, new THREE.Vector3(0.75, to - from, 1)));
+          // A warm LED strip tucked under the step edge, across the aisle ...
+          const edge = row.z - HALL.rowPitch / 2;
+          const below = floorAt(layout, edge - 0.05);
+          const rise = row.floorY - below;
           matrices.push(new THREE.Matrix4().compose(
-            new THREE.Vector3(x, row.floorY + 0.02, row.z - HALL.rowPitch / 2 + 0.03),
+            new THREE.Vector3(x, rise > 0.03 ? row.floorY - 0.018 : row.floorY + 0.006, edge - 0.006),
             new THREE.Quaternion(),
-            new THREE.Vector3(0.34, 0.03, 0.03),
+            new THREE.Vector3(0.85, 0.012, 0.012),
           ));
           colors.push(color);
+          // ... and the pool of light it throws on the step below.
+          pools.push(new THREE.Matrix4().compose(
+            new THREE.Vector3(x, below + 0.004, edge - 0.26),
+            alongFloor,
+            new THREE.Vector3(1.05, 0.52, 1),
+          ));
+          poolColors.push(color.clone().multiplyScalar(1 / 2.2));
         }
       }
-    return { matrices, colors };
+    return { matrices, colors, wornCarpet, pools, poolColors };
   }, [layout, rowCategories]);
 
   // Recessed downlights in a grid on the ceiling.
@@ -569,17 +728,33 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
         )}
       </mesh>
       <WallWashes fixtures={panels.washes} wallX={hw - 0.095} />
-      <Instances matrices={panels.sconces}>
+      <Instances matrices={panels.plates}>
         <boxGeometry />
-        <meshStandardMaterial color={COLORS.warm} emissive={COLORS.warm} emissiveIntensity={1.6} />
+        <meshStandardMaterial color="#9c7a4c" metalness={0.85} roughness={0.32} />
       </Instances>
+      <Instances matrices={panels.diffusers}>
+        <boxGeometry />
+        {/* > 1 and not tone-mapped: the diffuser glows and blooms. */}
+        <meshBasicMaterial color={new THREE.Color('#ffc98f').multiplyScalar(3)} toneMapped={false} fog={false} />
+      </Instances>
+      {panels.lamps.map((p) => (
+        <pointLight key={`${p.x}:${p.z}`} position={p} color="#ffb877" intensity={5} distance={9} decay={2} />
+      ))}
       <Instances matrices={stepLights.matrices} colors={stepLights.colors}>
         <boxGeometry />
-        <meshBasicMaterial toneMapped={false} />
+        <meshBasicMaterial toneMapped={false} fog={false} />
+      </Instances>
+      <Instances matrices={stepLights.pools} colors={stepLights.poolColors}>
+        <planeGeometry />
+        <meshBasicMaterial map={stepPool} transparent opacity={0.6} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} fog={false} />
+      </Instances>
+      <Instances matrices={stepLights.wornCarpet}>
+        <planeGeometry />
+        <meshBasicMaterial map={screenGlow} color="#ab998f" transparent opacity={0.3} depthWrite={false} />
       </Instances>
       <Instances matrices={downlights}>
         <circleGeometry args={[0.11, 16]} />
-        <meshStandardMaterial color="#fff1dc" emissive="#fff1dc" emissiveIntensity={0.9} />
+        <meshBasicMaterial color={new THREE.Color('#ffe7c4').multiplyScalar(2.4)} toneMapped={false} fog={false} />
       </Instances>
       {/* The overview camera looks in from above the ceiling and just behind
           the back wall (both only face inwards), so ceiling and back-wall
@@ -593,12 +768,13 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
       {/* Screen: black masking, the film frame, and a low stage under it */}
       <mesh position={[0, screenCentreY, screen.z - 0.03]}>
         <planeGeometry args={[screen.width * 1.3, screen.height * 1.6]} />
-        <meshBasicMaterial map={screenGlow} transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+        <meshBasicMaterial map={screenGlow} color={new THREE.Color(1.6, 1.6, 1.6)} transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} fog={false} />
       </mesh>
       <mesh position={[0, screenCentreY, screen.z - 0.02]}>
         <planeGeometry args={[screen.width + 0.7, screen.height + 0.7]} />
         <meshBasicMaterial color="#030303" />
       </mesh>
+      <ScreenHaze width={screen.width} height={screen.height} centre={[0, screenCentreY, screen.z]} />
       <FilmScreen
         width={screen.width}
         height={screen.height}
@@ -611,6 +787,7 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
         <boxGeometry args={[width, 0.6, 1.8]} />
         <meshStandardMaterial color="#141214" roughness={0.9} />
       </mesh>
+      <CurtainLights halfWidth={hw} ceilingY={ceilingY} screenWidth={screen.width} />
       <Curtains
         halfWidth={hw}
         ceilingY={ceilingY}
@@ -651,10 +828,10 @@ function Auditorium({ layout, rowCategories, seated, filmEnabled, filmPaused }: 
       )}
       <mesh position={[beam.booth.x, beam.booth.y, backZ - 0.27]} rotation-y={Math.PI}>
         <planeGeometry args={[0.9, 0.5]} />
-        <meshBasicMaterial color="#fff3dd" toneMapped={false} />
+        <meshBasicMaterial color="#c8aa80" toneMapped={false} />
       </mesh>
       <mesh geometry={beam.geometry} position={beam.mid} quaternion={beam.quaternion}>
-        <meshBasicMaterial color="#cfe0ff" transparent opacity={0.012} depthWrite={false} blending={THREE.AdditiveBlending} side={THREE.DoubleSide} />
+        <meshBasicMaterial color="#cfe0ff" transparent opacity={0.012} depthWrite={false} blending={THREE.AdditiveBlending} side={THREE.DoubleSide} fog={false} />
       </mesh>
       <BeamDust
         booth={beam.booth}
@@ -691,6 +868,11 @@ function Instances({ matrices, colors, children }: { matrices: THREE.Matrix4[]; 
 /* --------------------------------------------------------------------- seats */
 
 interface SeatsProps {
+  suggested: ReadonlySet<string>;
+  /** Free seats in the best-view zone get a gold status dot. */
+  best: ReadonlySet<string>;
+  arrivals: ReadonlyMap<string, number>;
+  reducedMotion: boolean;
   seats: HallSeat[];
   layout: HallLayout;
   selected: Set<string>;
@@ -737,9 +919,75 @@ function CategorySign({ text, color, position }: { text: string; color: string; 
   const height = 0.042;
   return (
     <sprite position={position} scale={[height * sign.aspect, height, 1]} renderOrder={10}>
-      <spriteMaterial map={sign.texture} depthTest={false} transparent toneMapped={false} sizeAttenuation={false} />
+      <spriteMaterial map={sign.texture} depthTest={false} transparent toneMapped={false} sizeAttenuation={false} fog={false} />
     </sprite>
   );
+}
+
+/** Vertical fade for the beacon: bright at the seat, gone at the top. */
+function makeBeaconTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const fade = ctx.createLinearGradient(0, 0, 0, 128);
+  fade.addColorStop(0, 'rgba(255,255,255,0)');
+  fade.addColorStop(0.7, 'rgba(255,255,255,.55)');
+  fade.addColorStop(1, 'rgba(255,255,255,1)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 4, 128);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const BEACON_HEIGHT = 7;
+
+function PickMarkers({ yours, suggested, layout, focused, seats }: {
+  yours: Set<string>; suggested: HallSeat[]; layout: HallLayout; focused: string | null; seats: HallSeat[];
+}) {
+  const labels = useMemo(() => {
+    const group = makeLabelTexture('◇', '#ffd99b');
+    return { group };
+  }, []);
+  useEffect(() => () => { labels.group.texture.dispose(); }, [labels]);
+  // Your seats: a column of light over each, and a name tag that stays the
+  // same size on screen however far out you zoom (sizeAttenuation off), so a
+  // booked seat is the first thing you see in the whole-hall view.
+  const beacon = useMemo(() => ({ texture: makeBeaconTexture(), geometry: new THREE.CylinderGeometry(0.26, 0.26, BEACON_HEIGHT, 16, 1, true) }), []);
+  useEffect(() => () => { beacon.texture.dispose(); beacon.geometry.dispose(); }, [beacon]);
+  const tags = useMemo(() => {
+    const result = new Map<string, ReturnType<typeof makeLabelTexture>>();
+    for (const seat of seats) if (yours.has(seat.id)) result.set(seat.id, makeLabelTexture(`Your seat ${seat.row}${seat.number}`, SEAT_COLORS.mine));
+    return result;
+  }, [seats, yours]);
+  useEffect(() => () => { for (const tag of tags.values()) tag.texture.dispose(); }, [tags]);
+
+  return [...new Set([...yours, ...suggested.map(s => s.id)])].map(id => {
+    const seat = layout.seats.get(id);
+    if (!seat || id === focused) return null;
+    const tag = tags.get(id);
+    if (yours.has(id) && tag) {
+      // Hidden from the seat view (focused set): you'd be inside the beam.
+      if (focused) return null;
+      const [x, y, z] = seat.position;
+      const tagHeight = 0.046;
+      return <group key={id}>
+        <mesh geometry={beacon.geometry} position={[x, y + PIP_HEIGHT + BEACON_HEIGHT / 2 + 0.25, z]} raycast={() => null} renderOrder={2}>
+          <meshBasicMaterial map={beacon.texture} color={PIP.mine} transparent opacity={0.8} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} fog={false} />
+        </mesh>
+        <sprite position={[x, y + PIP_HEIGHT + 0.75, z]} center={new THREE.Vector2(0.5, 0)} scale={[tagHeight * tag.aspect, tagHeight, 1]} raycast={() => null} renderOrder={3}>
+          <spriteMaterial map={tag.texture} sizeAttenuation={false} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+        </sprite>
+      </group>;
+    }
+    if (yours.has(id)) return null;
+    const label = labels.group;
+    const width = 0.18;
+    return <sprite key={id} position={[seat.eye[0], seat.eye[1] + 0.23, seat.eye[2]]} scale={[width, width / label.aspect, 1]} raycast={() => null}>
+      <spriteMaterial map={label.texture} color="#ffd99b" transparent depthWrite={false} toneMapped={false} fog={false} />
+    </sprite>;
+  });
 }
 
 /**
@@ -754,6 +1002,7 @@ function CategorySign({ text, color, position }: { text: string; color: string; 
  * mount-unmount-mount check could leave one of them empty.
  */
 function CategoryBands({ seats, layout, hidden }: { seats: HallSeat[]; layout: HallLayout; hidden: boolean }) {
+  const narrow = useThree(state => state.size.width < 540);
   const bands = new Map<string, { category: string; row: number; min: number; max: number }>();
   for (const seat of seats) {
     const place = layout.seats.get(seat.id);
@@ -789,7 +1038,7 @@ function CategoryBands({ seats, layout, hidden }: { seats: HallSeat[]; layout: H
         </mesh>
       ));
     })}
-    <group visible={!hidden}>
+    <group visible={!hidden && !narrow}>
     {labels.map((band) => {
       const row = layout.rows[band.row]!;
       return <CategorySign
@@ -804,30 +1053,40 @@ function CategoryBands({ seats, layout, hidden }: { seats: HallSeat[]; layout: H
 }
 
 /** The tinted, clickable part of each model, in its real-world material. */
+const lightPicks: THREE.Material['onBeforeCompile'] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+    #include <emissivemap_fragment>
+    #ifdef USE_COLOR
+      // The lime instance tint identifies picks in both textured and fallback materials.
+      totalEmissiveRadiance += vColor.rgb * 0.75 * smoothstep(0.035, 0.12, vColor.g - vColor.r);
+    #endif
+  `);
+};
+
 function upholsteryMaterial(kind: SeatKind, textures: CinemaTextures | null, fallbackWeave: THREE.Texture) {
   const t = textures?.seat;
   switch (kind) {
     case 'classic':
       // Hard-wearing woven fabric (moquette): matt, a visible weave, no sheen.
       return t
-        ? <meshStandardMaterial key="woven" roughness={0.96} normalMap={t.wovenNormal} normalScale={[0.55, 0.55]} />
-        : <meshStandardMaterial key="plain" roughness={0.96} bumpMap={fallbackWeave} bumpScale={0.012} />;
+        ? <meshStandardMaterial onBeforeCompile={lightPicks} key="woven" map={t.wovenColor} roughness={0.96} normalMap={t.wovenNormal} normalScale={[0.55, 0.55]} />
+        : <meshStandardMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.96} bumpMap={fallbackWeave} bumpScale={0.012} />;
     case 'prime':
       // Velvet: pile relief, varying roughness, and "sheen" (the soft bright
       // rim real velvet shows where it turns away from the light).
       return t
-        ? <meshPhysicalMaterial key="velvet" roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.7, 0.7]} sheen={1} sheenRoughness={0.55} sheenColor="#e0a7a7" />
-        : <meshPhysicalMaterial key="plain" roughness={0.92} sheen={0.65} sheenRoughness={0.85} sheenColor="#d4a5a5" bumpMap={fallbackWeave} bumpScale={0.018} />;
+        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="velvet" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.7, 0.7]} sheen={1} sheenRoughness={0.55} sheenColor="#e0a7a7" />
+        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.92} sheen={0.65} sheenRoughness={0.85} sheenColor="#d4a5a5" bumpMap={fallbackWeave} bumpScale={0.018} />;
     case 'premium':
       // Deeper, glossier plush velvet.
       return t
-        ? <meshPhysicalMaterial key="plush" roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.95, 0.95]} sheen={1} sheenRoughness={0.4} sheenColor="#f2bcbc" />
-        : <meshPhysicalMaterial key="plain" roughness={0.9} sheen={0.8} sheenRoughness={0.6} sheenColor="#e0b0b0" />;
+        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plush" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.95, 0.95]} sheen={1} sheenRoughness={0.4} sheenColor="#f2bcbc" />
+        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.9} sheen={0.8} sheenRoughness={0.6} sheenColor="#e0b0b0" />;
     case 'recliner':
       // Pebble-grain leather with a light protective top coat.
       return t
-        ? <meshPhysicalMaterial key="leather" roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
-        : <meshPhysicalMaterial key="plain" roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
+        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="leather" map={t.leatherColor} roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
+        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
   }
 }
 
@@ -852,7 +1111,7 @@ function trimMaterial(kind: SeatKind, textures: CinemaTextures | null) {
  * prime, premium, recliner): eight draw calls for the whole hall. Instance
  * ids are local to each model's mesh; `groups` maps them back to seat indices.
  */
-function SeatInstances({ seats, layout, selected, own, focusedId, onHover, onPick }: SeatsProps) {
+function SeatInstances({ seats, layout, selected, own, suggested, best, focusedId, onHover, onPick, arrivals, reducedMotion }: SeatsProps) {
   const models = useMemo(makeSeatModels, []);
   const fallbackWeave = useMemo(makeFabricTexture, []);
   const textures = useCinemaTextures();
@@ -899,32 +1158,159 @@ function SeatInstances({ seats, layout, selected, own, focusedId, onHover, onPic
     invalidate();
   }, [seats, groups, layout, focusedId, invalidate]);
 
+  // Pick targets and status dots: one instance per seat, in seat order, so
+  // instanceId is the seat index.
+  const hitbox = useRef<THREE.InstancedMesh>(null);
+  const pips = useRef<THREE.InstancedMesh>(null);
+  const hitGeometry = useMemo(() => new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), []);
+  const pipGeometry = useMemo(() => new THREE.CircleGeometry(PIP_RADIUS, 24), []);
+  useEffect(() => () => { hitGeometry.dispose(); pipGeometry.dispose(); }, [hitGeometry, pipGeometry]);
+
+  const pipMatrix = useCallback((dummy: THREE.Object3D, seat: HallSeat, scale: number) => {
+    const p = layout.seats.get(seat.id);
+    if (!p) return false;
+    dummy.position.set(p.position[0], p.position[1] + PIP_HEIGHT, p.position[2]);
+    // Upright and tipped back towards the overview camera behind the hall.
+    dummy.rotation.set(-0.55, p.rotationY, 0, 'YXZ');
+    dummy.scale.setScalar(focusedId ? 0 : scale);
+    dummy.updateMatrix();
+    return true;
+  }, [layout, focusedId]);
+  const pipScale = useCallback((seat: HallSeat, hover: boolean) => {
+    if (hover) return 1.5;
+    if (selected.has(seat.id) || own.has(seat.id)) return 1.7;
+    return seat.state === 'available' ? 1 : 0.62;
+  }, [selected, own]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    const box = hitbox.current;
+    const dots = pips.current;
+    seats.forEach((seat, i) => {
+      const p = layout.seats.get(seat.id);
+      if (!p) return;
+      if (box) {
+        const kind = seatKind(seat.category);
+        dummy.position.set(...p.position);
+        dummy.rotation.set(0, p.rotationY, 0);
+        // The whole seat, armrest to armrest and floor to headrest, plus the
+        // floating status dot above it.
+        const hidden = seat.id === focusedId;
+        dummy.scale.set(hidden ? 0 : SEAT_SIDE_X[kind] * 2 + 0.06, hidden ? 0 : PIP_HEIGHT + PIP_RADIUS * 1.5, hidden ? 0 : kind === 'recliner' ? 1.2 : 0.9);
+        dummy.updateMatrix();
+        box.setMatrixAt(i, dummy.matrix);
+      }
+      if (dots && pipMatrix(dummy, seat, pipScale(seat, false))) dots.setMatrixAt(i, dummy.matrix);
+    });
+    for (const m of [box, dots]) {
+      if (!m) continue;
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+    }
+    invalidate();
+  }, [seats, layout, focusedId, pipMatrix, pipScale, invalidate]);
+
+  const baseColor = useCallback((seat: HallSeat) => {
+    if (selected.has(seat.id) || own.has(seat.id)) return COLORS.mine;
+    if (seat.state !== 'available') return COLORS.taken;
+    return suggested.has(seat.id) ? COLORS.suggested : COLORS.available;
+  }, [selected, own, suggested]);
+  const pipColor = useCallback((seat: HallSeat, hover: boolean, out: THREE.Color) => {
+    if (hover) return out.copy(seat.state === 'available' || selected.has(seat.id) || own.has(seat.id) ? COLORS.white : PIP.takenHover);
+    if (selected.has(seat.id) || own.has(seat.id)) return out.copy(PIP.mine);
+    if (seat.state !== 'available') return out.copy(PIP.taken);
+    return out.copy(suggested.has(seat.id) ? PIP.suggested : best.has(seat.id) ? PIP.best : PIP.available);
+  }, [selected, own, suggested, best]);
   const paint = useCallback(() => {
     const color = new THREE.Color();
+    const dots = pips.current;
+    if (dots) {
+      seats.forEach((seat, i) => dots.setColorAt(i, pipColor(seat, i === hovered.current, color)));
+      if (dots.instanceColor) {
+        dots.instanceColor.clearUpdateRanges();
+        dots.instanceColor.needsUpdate = true;
+      }
+    }
     for (const kind of SEAT_KINDS) {
       const mesh = upholstery.current[kind];
       if (!mesh) continue;
       groups[kind].forEach((seatIndex, i) => {
         const seat = seats[seatIndex]!;
-        const base = selected.has(seat.id) || own.has(seat.id)
-          ? COLORS.mine
-          : seat.state === 'available' ? COLORS.available : COLORS.taken;
-        color.copy(base);
+        color.copy(baseColor(seat));
         if (seatIndex === hovered.current) color.lerp(COLORS.white, 0.35);
         mesh.setColorAt(i, color);
       });
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.needsUpdate = true;
+      }
     }
     invalidate();
-  }, [seats, groups, selected, own, invalidate]);
+  }, [seats, groups, baseColor, pipColor, invalidate]);
   useLayoutEffect(paint, [paint]);
+  const fading = useRef<{ seat: number; local: number; kind: SeatKind; start: number }[]>([]);
+  useLayoutEffect(() => {
+    const now = performance.now() / 1000;
+    fading.current = [];
+    if (reducedMotion || !arrivals.size) return;
+    for (const kind of SEAT_KINDS) groups[kind].forEach((index, local) => {
+      const seat = seats[index]!;
+      const start = arrivals.get(seat.id);
+      if (start !== undefined && now - start < 0.7 && seat.state !== 'available' && !own.has(seat.id) && !selected.has(seat.id))
+        fading.current.push({ seat: index, local, kind, start });
+    });
+    invalidate();
+  }, [arrivals, groups, seats, reducedMotion, own, selected, invalidate]);
+  const fadeColor = useMemo(() => new THREE.Color(), []);
+  useFrame(() => {
+    if (!fading.current.length) return;
+    const now = performance.now() / 1000;
+    fading.current = fading.current.filter(({ seat, local, kind, start }) => {
+      const mesh = upholstery.current[kind];
+      if (!mesh?.instanceColor) return false;
+      const t = Math.min(1, (now - start) / 0.7);
+      fadeColor.copy(COLORS.available).lerp(COLORS.taken, t).lerp(COLORS.white, 0.36 * Math.sin(Math.PI * t));
+      if (seat === hovered.current) fadeColor.lerp(COLORS.white, 0.35);
+      mesh.setColorAt(local, fadeColor);
+      mesh.instanceColor.needsUpdate = true;
+      return t < 1;
+    });
+  });
 
   const setHover = (index: number | null) => {
     if (hovered.current === index) return;
+    const previous = hovered.current;
     hovered.current = index;
     gl.domElement.style.cursor = index === null ? '' : 'pointer';
     onHover(index);
-    paint();
+    // Only the old and new hover need recolouring, not every seat in the hall.
+    const dots = pips.current;
+    const dummy = new THREE.Object3D();
+    const dotColor = new THREE.Color();
+    for (const seatIndex of [previous, index]) {
+      if (seatIndex === null) continue;
+      const seat = seats[seatIndex];
+      if (!seat) continue;
+      if (dots) {
+        const hover = seatIndex === index;
+        dots.setColorAt(seatIndex, pipColor(seat, hover, dotColor));
+        if (pipMatrix(dummy, seat, pipScale(seat, hover))) dots.setMatrixAt(seatIndex, dummy.matrix);
+        dots.instanceMatrix.needsUpdate = true;
+        if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
+      }
+      const kind = seatKind(seat.category);
+      const mesh = upholstery.current[kind];
+      const localIndex = groups[kind].indexOf(seatIndex);
+      if (!mesh || localIndex < 0) continue;
+      const color = baseColor(seat).clone();
+      if (seatIndex === index) color.lerp(COLORS.white, 0.35);
+      mesh.setColorAt(localIndex, color);
+      if (mesh.instanceColor) {
+        mesh.instanceColor.addUpdateRange(localIndex * 3, 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
+    }
+    invalidate();
   };
   useEffect(() => () => { gl.domElement.style.cursor = ''; }, [gl]);
 
@@ -949,18 +1335,7 @@ function SeatInstances({ seats, layout, selected, own, focusedId, onHover, onPic
             <instancedMesh
               ref={(mesh) => { upholstery.current[kind] = mesh; }}
               args={[models[kind].upholstery, undefined, members.length]}
-              onPointerMove={(e: ThreeEvent<PointerEvent>) => {
-                e.stopPropagation();
-                setHover(e.instanceId === undefined ? null : members[e.instanceId] ?? null);
-              }}
-              onPointerOut={() => setHover(null)}
-              onClick={(e: ThreeEvent<MouseEvent>) => {
-                e.stopPropagation();
-                // Ignore the click that ends a drag-to-rotate.
-                if (e.delta > 6 || e.instanceId === undefined) return;
-                const seatIndex = members[e.instanceId];
-                if (seatIndex !== undefined) onPick(seatIndex);
-              }}
+              raycast={() => null}
             >
               {upholsteryMaterial(kind, textures, fallbackWeave)}
             </instancedMesh>
@@ -970,24 +1345,81 @@ function SeatInstances({ seats, layout, selected, own, focusedId, onHover, onPic
           </group>
         );
       })}
+      {/* Status dots: what the overview reads from, whatever the lighting does
+          to the upholstery. Unlit, so haze, grade and shadow can't mute them. */}
+      <instancedMesh key={`pips:${seats.length}`} ref={pips} args={[pipGeometry, undefined, seats.length]} raycast={() => null} renderOrder={2}>
+        <meshBasicMaterial toneMapped={false} fog={false} transparent opacity={0.95} depthWrite={false} />
+      </instancedMesh>
+      {/* Invisible pick boxes, one per seat: the whole seat and its dot are
+          clickable, not just the thin cushion. */}
+      <instancedMesh
+        key={`hit:${seats.length}`}
+        ref={hitbox}
+        args={[hitGeometry, undefined, seats.length]}
+        visible={false}
+        onPointerMove={(e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation();
+          setHover(e.instanceId === undefined ? null : e.instanceId);
+        }}
+        onPointerOut={() => setHover(null)}
+        onClick={(e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation();
+          // Ignore the click that ends a drag-to-rotate.
+          if (e.delta > 6 || e.instanceId === undefined) return;
+          onPick(e.instanceId);
+        }}
+      >
+        <meshBasicMaterial />
+      </instancedMesh>
     </>
   );
 }
 
 /* -------------------------------------------------------------------- camera */
 
-function CameraRig({ layout, focused, reducedMotion }: { layout: HallLayout; focused: SeatPlacement | null; reducedMotion: boolean }) {
+/**
+ * `region`: seats of the section being browsed (null = whole hall). A new
+ * array, even with the same seats, flies there again: that is how clicking the
+ * current section after wandering off brings you back.
+ */
+function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLayout; focused: SeatPlacement | null; region: readonly SeatPlacement[] | null; reducedMotion: boolean }) {
   const controls = useRef<CameraControlsImpl>(null);
   const first = useRef(true);
-  // Re-frame only when the screen shape changes meaningfully (not on every pixel of a resize).
-  const aspect = useThree((state) => Math.round((state.size.width / state.size.height) * 4) / 4);
+  // Round down for the fit calculation. Rounding a narrow portrait canvas up
+  // can put the outer chairs beyond the actual edges of the display.
+  const aspect = useThree(({ size }) => Math.max(0.05, Math.floor(100 * size.width / Math.max(1, size.height)) / 100));
+  // The section switcher covers about 165 px on the left of halls wider than
+  // 900 px (see .hall3d-areas); below that it sits above the view instead.
+  const leftInset = useThree(({ size }) => size.width > 900 ? Math.round(100 * 2 * 165 / size.width) / 100 : 0);
+  // Has the visitor zoomed or turned the camera since the last automatic move?
+  const userMoved = useRef(false);
+  const flights = useRef(0);
+  const previous = useRef<{ focused: SeatPlacement | null; region: readonly SeatPlacement[] | null; layout: HallLayout; reducedMotion: boolean } | null>(null);
 
   useEffect(() => {
     const c = controls.current;
     if (!c) return;
+    const mark = () => { userMoved.current = true; };
+    c.addEventListener('controlstart', mark);
+    c.addEventListener('control', mark);
+    return () => { c.removeEventListener('controlstart', mark); c.removeEventListener('control', mark); };
+  }, []);
+
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return;
+    // When only the canvas size changed (window resized, a bar below the hall
+    // changed height), refit the overview only if the visitor hasn't moved the
+    // camera: undoing their zoom because the page reflowed feels broken. The
+    // seat view doesn't depend on the size at all.
+    const last = previous.current;
+    const onlyResized = !!last && last.focused === focused && last.region === region && last.layout === layout && last.reducedMotion === reducedMotion;
+    previous.current = { focused, region, layout, reducedMotion };
+    if (onlyResized && (focused || userMoved.current)) return;
+    userMoved.current = false;
     const animate = !first.current && !reducedMotion;
     first.current = false;
-    const pose = focused ? seatPose(layout, focused) : overviewPose(layout, aspect);
+    const pose = focused ? seatPose(layout, focused) : region ? sectionPose(layout, aspect, region, leftInset) : overviewPose(layout, aspect, leftInset);
 
     // Loosen limits during the flight, so they can't bend the path.
     c.minDistance = 0;
@@ -1017,11 +1449,12 @@ function CameraRig({ layout, focused, reducedMotion }: { layout: HallLayout; foc
       c.touches.three = ACTION.NONE;
     }
 
-    let cancelled = false;
+    // Only a newer flight cancels this one's limits (a skipped resize must not).
+    const flight = ++flights.current;
     void c
       .setLookAt(...pose.position.toArray(), ...pose.target.toArray(), animate)
       .then(() => {
-        if (cancelled) return;
+        if (flight !== flights.current) return;
         if (focused) {
           const distance = pose.position.distanceTo(pose.target);
           c.minDistance = c.maxDistance = distance;
@@ -1038,15 +1471,65 @@ function CameraRig({ layout, focused, reducedMotion }: { layout: HallLayout; foc
           c.maxPolarAngle = 1.35; // stay above the seats
         }
       });
-    return () => { cancelled = true; };
-  }, [focused, layout, reducedMotion, aspect]);
+  }, [focused, region, layout, reducedMotion, aspect, leftInset]);
+  useEffect(() => () => { flights.current++; }, []);
 
   return <CameraControls ref={controls} makeDefault />;
 }
 
 /* ---------------------------------------------------------------------- root */
 
-export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxSeats, onToggle, formatPrice }: Hall3DProps) {
+/* ---------------------------------------------------------------- view score */
+
+/** Colour band for a score: green for great, brass for good, red for weak. */
+function band(score: number): 'great' | 'good' | 'weak' {
+  return score >= SCORE.great ? 'great' : score >= SCORE.good ? 'good' : 'weak';
+}
+
+/** The seat's view score: ring, verdict, the three numbers behind it, and how it is worked out. */
+function ViewScore({ score }: { score: SeatScore }) {
+  const r = 19;
+  const circumference = 2 * Math.PI * r;
+  return (
+    <div className="hall3d-score" data-band={band(score.score)}>
+      <svg className="hall3d-score-ring" viewBox="0 0 48 48" role="img" aria-label={`View score ${score.score} out of 100`}>
+        <circle cx="24" cy="24" r={r} className="track" />
+        <circle cx="24" cy="24" r={r} className="fill" strokeDasharray={`${(score.score / 100) * circumference} ${circumference}`} transform="rotate(-90 24 24)" />
+        <text x="24" y="25">{score.score}</text>
+      </svg>
+      <div className="hall3d-score-verdict">
+        <b>{score.label}</b>
+        <span>{score.reason}</span>
+      </div>
+      <dl className="hall3d-score-facts">
+        <div><dt>To screen</dt><dd>≈{Math.round(score.distance)} m</dd></div>
+        <div><dt>Screen fills</dt><dd>{Math.round(score.fills)}°</dd></div>
+        <div><dt>Off-centre</dt><dd>{Math.round(score.offCentre)}°</dd></div>
+      </dl>
+    </div>
+  );
+}
+
+/** "How is this worked out?": a small pop-up, so opening it never squeezes the 3D view. */
+function ScoreHow() {
+  return (
+      <details className="hall3d-score-how">
+        <summary>How is this worked out?</summary>
+        <p>
+          Kursi rebuilds the hall from its seat plan using standard cinema sizes: seats about 0.6 m apart,
+          rows 1.1 m deep, and each row raised just enough to see over the one in front.
+        </p>
+        <p>
+          The score is highest when the screen fills about 42° of your view (cinema guides aim for 36–50°),
+          you face it straight on, and you don’t have to look up. Every degree away from that costs points.
+          Seats that strain your neck never score above {SCORE.strainCap}.
+        </p>
+        <p>Real halls vary, so treat the metres as estimates. Comparing seats with the score is what it’s for.</p>
+      </details>
+  );
+}
+
+export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxSeats, onToggle, onGroup, formatPrice, showSeat }: Hall3DProps) {
   // Stable order so instance index i always means the same seat.
   const ordered = useMemo(
     () => [...seats].sort((a, b) => a.section.localeCompare(b.section) || a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number),
@@ -1060,6 +1543,7 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const own = useMemo(() => new Set(ownSeatIds), [ownSeatIds]);
+  const marked = useMemo(() => new Set([...selected, ...own]), [selected, own]);
 
   // Row-letter plaques on the outer seat at each end of every row block.
   // (Like `layout`, keyed on the set of seats, not their states.)
@@ -1094,8 +1578,70 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
     }
     return list;
   }, [layout]);
+  // Middle of the hall, for the haze (see HallHaze).
+  const hallCentre = useMemo(() => new THREE.Vector3(0, 2, layout.backZ / 2), [layout]);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const priorSeats = useRef(ordered);
+  const [arrivals, setArrivals] = useState<ReadonlyMap<string, number>>(new Map());
+  useLayoutEffect(() => {
+    if (priorSeats.current === ordered) return;
+    const previous = new Map(priorSeats.current.map(s => [s.id, s.state]));
+    priorSeats.current = ordered;
+    const arrived = ordered.filter(s => s.state !== 'available' && previous.get(s.id) === 'available');
+    if (!arrived.length) return;
+    const now = performance.now() / 1000;
+    setArrivals(last => new Map([...Array.from(last).filter(([, t]) => now - t < 1), ...arrived.map(s => [s.id, now] as const)]));
+  }, [ordered]);
+  const [finding, setFinding] = useState(false);
+  // How many seats "Best seats" looks for, side by side. Two is the common case.
+  const [wanted, setWanted] = useState(2);
+  const groupSize = Math.max(1, Math.min(wanted, maxSeats));
+  const suggestion = useMemo(() => finding && canSelect ? findTogether(ordered, layout, groupSize) : [], [finding, canSelect, ordered, layout, groupSize]);
+  const suggestedIds = useMemo(() => new Set(suggestion.map(s => s.id)), [suggestion]);
+  const suggestionScore = useMemo(() => groupScore(layout, suggestion.map(s => s.id)), [layout, suggestion]);
+  // Geometry only: which seats have the best view, whoever is sitting there.
+  const bestZone = useMemo(() => bestViewZone(layout), [layout]);
+
+  // The section being browsed (null = whole hall). `at` makes a repeat click
+  // a new value, so it flies back even if you had wandered off.
+  const [area, setArea] = useState<{ category: HallSeat['category']; at: number } | null>(null);
+  const region = useMemo(
+    () => area ? ordered.filter((s) => s.category === area.category).flatMap((s) => layout.seats.get(s.id) ?? []) : null,
+    // Not `ordered`: a seat being booked must not fly the camera again.
+    [area, layout],
+  );
+  // A seat asked for from outside (the ticket): bring the hall on screen and sit there.
+  useEffect(() => {
+    if (!showSeat || !layout.seats.has(showSeat.id)) return;
+    setFocusedId(showSeat.id);
+    root.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [showSeat, layout]);
+
+  const freeByCategory = useMemo(() => {
+    const free = new Map<HallSeat['category'], number>();
+    for (const seat of ordered) if (seat.state === 'available') free.set(seat.category, (free.get(seat.category) ?? 0) + 1);
+    return free;
+  }, [ordered]);
+  const [pinned, setPinned] = useState<{ image: string; label: string } | null>(null);
+  const renderer = useRef<{ canvas: HTMLCanvasElement; invalidate: () => void } | null>(null);
+  const stopCapture = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopCapture.current?.(), []);
+  const pinView = (seat: HallSeat) => {
+    const view = renderer.current;
+    if (!view) return;
+    stopCapture.current?.();
+    stopCapture.current = addAfterEffect(() => {
+      stopCapture.current?.();
+      stopCapture.current = null;
+      const photo = document.createElement('canvas');
+      photo.width = Math.min(900, view.canvas.width);
+      photo.height = Math.max(1, Math.round(photo.width * view.canvas.height / view.canvas.width));
+      photo.getContext('2d')!.drawImage(view.canvas, 0, 0, photo.width, photo.height);
+      setPinned({ image: photo.toDataURL('image/jpeg', 0.86), label: `Section ${seat.section} · ${seat.row}${seat.number}` });
+    });
+    view.invalidate();
+  };
 
   // People sitting in seats other visitors have taken (never in the seat
   // you are viewing from: the camera would be inside their head).
@@ -1105,15 +1651,16 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         .filter((seat) => seat.state !== 'available' && !own.has(seat.id) && seat.id !== focusedId)
         .flatMap((seat) => {
           const place = layout.seats.get(seat.id);
-          return place ? [{ id: seat.id, position: place.position, pose: seatKind(seat.category) === 'recliner' ? 'reclined' as const : 'upright' as const }] : [];
+          return place ? [{ id: seat.id, position: place.position, arrival: arrivals.get(seat.id) ?? -10, pose: seatKind(seat.category) === 'recliner' ? 'reclined' as const : 'upright' as const }] : [];
         }),
-    [ordered, own, focusedId, layout],
+    [ordered, own, focusedId, layout, arrivals],
   );
   const [reducedMotion, setReducedMotion] = useState(false);
   const [quality, setQuality] = useState<Quality>('standard');
   // Once the visitor picks a quality themselves, the automatic guard stops.
   const [qualityChosen, setQualityChosen] = useState(false);
   const [visible, setVisible] = useState(true);
+  const [mobile, setMobile] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1128,8 +1675,12 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
   // start in standard. QualityGuard steps down if frames drop, and the button
   // lets the visitor choose.
   useEffect(() => {
-    const touch = window.matchMedia('(pointer: coarse)').matches;
-    if (!touch && (navigator.hardwareConcurrency ?? 4) >= 8) setQuality('high');
+    const device = window.matchMedia('(max-width: 640px), (pointer: coarse)');
+    const update = () => setMobile(device.matches);
+    update();
+    if (!device.matches && (navigator.hardwareConcurrency ?? 4) >= 8) setQuality('high');
+    device.addEventListener('change', update);
+    return () => device.removeEventListener('change', update);
   }, []);
 
   // Nothing to draw (and no film to decode) while the hall is scrolled away.
@@ -1170,16 +1721,17 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
   }, [full]);
 
   useEffect(() => {
-    if (!focusedId && !full) return;
-    // Esc steps back one level: seat view → whole hall → leave full screen.
+    if (!focusedId && !area && !full) return;
+    // Esc steps back one level: seat view → section → whole hall → leave full screen.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (focusedId) setFocusedId(null);
+      else if (area) setArea(null);
       else setFull(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [focusedId, full]);
+  }, [focusedId, area, full]);
 
   const focusedSeat = ordered.find((s) => s.id === focusedId) ?? null;
   const focusedPlacement = focusedId ? layout.seats.get(focusedId) ?? null : null;
@@ -1188,12 +1740,10 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
     () => new THREE.Vector3(0, layout.screen.bottom + layout.screen.height / 2, layout.screen.z),
     [layout],
   );
-  const viewingAngle = focusedPlacement ? Math.round((
-    Math.atan2(layout.screen.width / 2 - focusedPlacement.eye[0], focusedPlacement.eye[2] - layout.screen.z) -
-    Math.atan2(-layout.screen.width / 2 - focusedPlacement.eye[0], focusedPlacement.eye[2] - layout.screen.z)
-  ) * 180 / Math.PI) : null;
+  const metrics = focusedPlacement ? seatScore(layout, focusedPlacement) : null;
   const hoverSeat = hoverIndex !== null && !focusedId ? ordered[hoverIndex] : undefined;
   const hoverPlacement = hoverSeat ? layout.seats.get(hoverSeat.id) : undefined;
+  const hoverScore = hoverPlacement ? seatScore(layout, hoverPlacement) : null;
 
   // Neighbours in the same row, for "previous / next seat".
   const rowMates = focusedSeat ? ordered.filter((s) => s.section === focusedSeat.section && s.row === focusedSeat.row) : [];
@@ -1229,11 +1779,14 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
 
   return (
     <div ref={root} className={full ? 'hall3d is-full' : 'hall3d'} data-mode={focusedId ? 'seat' : 'overview'}>
+      <div className={pinned && focusedSeat ? 'hall3d-stage comparing' : 'hall3d-stage'}>
+      {pinned && focusedSeat && <figure className="hall3d-pinned"><img src={pinned.image} alt={`Saved view from ${pinned.label}`} /><figcaption>{pinned.label} · Saved view</figcaption></figure>}
       <Canvas
+        onCreated={({ gl, invalidate }) => { renderer.current = { canvas: gl.domElement, invalidate }; }}
         // The film needs every frame drawn; with reduced motion (still picture)
         // only changes are drawn, and nothing at all while off-screen.
         frameloop={!visible ? 'never' : reducedMotion ? 'demand' : 'always'}
-        dpr={quality === 'high' ? [1, 1.75] : [1, 1.25]}
+        dpr={mobile ? 1 : quality === 'high' ? [1, 1.75] : [1, 1.25]}
         camera={{ fov: CAMERA_FOV, near: 0.05, far: 300, position: [0, 20, 60] }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         aria-label="3D view of the cinema"
@@ -1243,9 +1796,15 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         {/* Dimmed house lights: enough to read the room, the screen does the rest. */}
         <HouseLights seated={!!focusedId} reducedMotion={reducedMotion} />
         <SoftReflections />
+        <HallHaze centre={hallCentre} />
         <Auditorium layout={layout} rowCategories={rowCategories} seated={!!focusedId} filmEnabled={!reducedMotion} filmPaused={!visible} />
         <CategoryBands seats={ordered} layout={layout} hidden={!!focusedSeat} />
+        <PickMarkers yours={marked} suggested={suggestion} layout={layout} focused={focusedId} seats={ordered} />
         <SeatInstances
+          suggested={suggestedIds}
+          best={bestZone}
+          arrivals={arrivals}
+          reducedMotion={reducedMotion}
           seats={ordered}
           layout={layout}
           selected={selected}
@@ -1254,40 +1813,60 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
           onHover={setHoverIndex}
           onPick={(index) => { const seat = ordered[index]; if (seat) setFocusedId(seat.id); }}
         />
-        {hoverSeat && hoverPlacement && (
-          // pointer-events none on drei's wrapper div: otherwise it sits over the
-          // hovered seat and swallows the click meant for it. (drei's own
-          // `pointerEvents` prop only applies in `transform` mode, so use style.)
-          <Html position={[hoverPlacement.position[0], hoverPlacement.position[1] + 1.4, hoverPlacement.position[2]]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-            <div className="hall3d-tip">
-              <strong>{categoryLabel(hoverSeat.category)} · Section {hoverSeat.section} · Row {hoverSeat.row} · Seat {hoverSeat.number}</strong>
-              <span>{formatPrice(hoverSeat.pricePaise)} · {stateLabel(hoverSeat)}</span>
-            </div>
-          </Html>
-        )}
-        <CameraRig layout={layout} focused={focusedPlacement} reducedMotion={reducedMotion} />
+        <CameraRig layout={layout} focused={focusedPlacement} region={region} reducedMotion={reducedMotion} />
         <QualityGuard
           active={quality === 'high' && !qualityChosen && !reducedMotion && visible}
           onSlow={() => setQuality('standard')}
         />
         <RowPlaques spots={plaqueSpots} />
-        <Audience spots={audienceSpots} />
-        <CinemaEffects quality={quality} focus={focusedPlacement ? screenFocus : null} />
+        <Audience spots={audienceSpots} frozen={reducedMotion} />
+        <CinemaEffects quality={mobile ? 'standard' : quality} compact={mobile} focus={focusedPlacement ? screenFocus : null} />
       </Canvas>
+      </div>
+      {/* Over the left of the view on wide halls; its own strip above the view on narrow ones. */}
+      {!focusedId && <nav className="hall3d-areas" aria-label="Go to a section">
+        <button type="button" aria-pressed={!area} onClick={() => setArea(null)}>
+          <span>Whole hall</span>
+        </button>
+        {ownSeatIds.length > 0 && <button type="button" className="hall3d-areas-own" onClick={() => setFocusedId(ownSeatIds[0]!)}>
+          <i />
+          <span>{ownSeatIds.length === 1 ? 'Your seat' : 'Your seats'}</span>
+        </button>}
+        {/* Listed screen first, the way the hall reads from top to bottom. */}
+        {[...new Set(rowCategories)].map((category) => category && (
+          <button key={category} type="button" aria-pressed={area?.category === category} onClick={() => setArea({ category, at: Date.now() })}>
+            <i style={{ background: categoryColor(category) }} />
+            <span>{categoryLabel(category)}</span>
+            <small>{freeByCategory.get(category) ?? 0} free</small>
+          </button>
+        ))}
+      </nav>}
       <div className="hall3d-credit">{FILM_CREDIT}</div>
 
       {!focusedSeat ? (
+        // The hovered seat's details live in this bar, not in a tooltip next
+        // to the pointer: a tooltip sat on top of the very seats you were
+        // choosing between.
         <div className="hall3d-hint" aria-live="polite">
-          <span>Click any seat to see the screen from it</span>
-          <span className="hall3d-hint-sub">Drag to rotate · scroll to zoom</span>
+          {hoverSeat ? (
+            <div className="hall3d-tip">
+              <strong>{categoryLabel(hoverSeat.category)} · Section {hoverSeat.section} · Row {hoverSeat.row} · Seat {hoverSeat.number}</strong>
+              {/* Most useful first: on a narrow screen the end is cut off. */}
+              <span>{stateLabel(hoverSeat)} · {formatPrice(hoverSeat.pricePaise)}{hoverScore ? ` · ${hoverScore.label}, ${hoverScore.score}/100` : ''}{hoverSeat.state === 'available' ? ' · click to see the view' : ''}</span>
+            </div>
+          ) : (
+            <>
+              <span>Click any seat to see the screen from it</span>
+              <span className="hall3d-hint-sub">Drag to rotate · scroll to zoom</span>
+            </>
+          )}
         </div>
       ) : (
         <div className="hall3d-seatbar" role="region" aria-label="View from your seat" aria-live="polite">
           <div className="hall3d-seatbar-info">
-            <div className="eyebrow">THE VIEW FROM HERE</div>
+            <div className="eyebrow">The view from here</div>
             <strong>{categoryLabel(focusedSeat.category)} · Section {focusedSeat.section} · Row {focusedSeat.row} · Seat {focusedSeat.number}</strong>
             <span>{formatPrice(focusedSeat.pricePaise)} · {stateLabel(focusedSeat)} · drag to look around</span>
-            {viewingAngle !== null && <span>Screen angle {viewingAngle}° (approx.) · {focusedPlacement ? `${Math.round((focusedPlacement.eye[2] - layout.screen.z) * 10) / 10} m from screen` : ''}</span>}
           </div>
           <div className="hall3d-seatbar-actions">
             <button className="hall3d-nav" disabled={!previous} onClick={() => previous && setFocusedId(previous.id)} aria-label="Previous seat in this row">←</button>
@@ -1300,26 +1879,51 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
             )}
             <button className="hall3d-nav" disabled={!next} onClick={() => next && setFocusedId(next.id)} aria-label="Next seat in this row">→</button>
           </div>
-          <button className="text-button hall3d-back" onClick={() => setFocusedId(null)}>↩ Back to the whole hall (Esc)</button>
+          {metrics && <ViewScore score={metrics} />}
+          <div className="hall3d-links">
+            {metrics && <ScoreHow />}<button className="text-button hall3d-back" onClick={() => setFocusedId(null)}>↩ {area ? `Back to ${categoryLabel(area.category)}` : 'Whole hall'}</button>
+            <button className="hall3d-full" onClick={() => pinned ? setPinned(null) : pinView(focusedSeat)}>{pinned ? 'Close comparison' : 'Pin view to compare'}</button>
+            {pinned && <small>Choose another seat to compare.</small>}
+          </div>
         </div>
       )}
 
       <div className="hall3d-tools">
+        {!focusedSeat && canSelect && <div className="hall3d-finder">
+          <div className="hall3d-stepper" role="group" aria-label="Seats to find together">
+            <button type="button" aria-label="Fewer seats" disabled={groupSize <= 1} onClick={() => setWanted(groupSize - 1)}>−</button>
+            <output aria-live="polite" aria-label={`${groupSize} ${groupSize === 1 ? 'seat' : 'seats'}`}>{groupSize}</output>
+            <button type="button" aria-label="More seats" disabled={groupSize >= maxSeats} onClick={() => setWanted(groupSize + 1)}>+</button>
+          </div>
+          <button className="hall3d-full hall3d-best" aria-pressed={finding} onClick={() => setFinding(!finding)}>Best seats</button>
+        </div>}
         <div className="hall3d-legend" aria-hidden="true">
           <span><i style={{ background: SEAT_COLORS.available }} /> Available</span>
+          <span><i className="is-round" style={{ background: PIP_BEST }} /> Best view</span>
           <span><i style={{ background: SEAT_COLORS.mine }} /> Yours</span>
           <span><i style={{ background: SEAT_COLORS.taken }} /> Taken</span>
         </div>
         {full && selectedIds.length > 0 && (
           <span className="hall3d-count">{selectedIds.length} / {maxSeats} picked</span>
         )}
-        <button className="hall3d-full hall3d-quality" onClick={() => { setQualityChosen(true); setQuality((current) => current === 'high' ? 'standard' : 'high'); }} aria-label={`Visual quality: ${quality}. Switch to ${quality === 'high' ? 'standard' : 'high'} quality.`}>
+        {!mobile && <button className="hall3d-full hall3d-quality" onClick={() => { setQualityChosen(true); setQuality((current) => current === 'high' ? 'standard' : 'high'); }} aria-label={`Visual quality: ${quality}. Switch to ${quality === 'high' ? 'standard' : 'high'} quality.`}>
           {quality === 'high' ? 'High detail' : 'Standard detail'}
-        </button>
+        </button>}
         <button className="hall3d-full" onClick={toggleFull} aria-pressed={full}>
           {full ? '✕ Exit full screen' : '⛶ Full screen'}
         </button>
       </div>
+      {finding && canSelect && !focusedId && <div className="hall3d-group" role="status">
+        {suggestion.length ? <>
+          <span className="hall3d-group-score" data-band={band(suggestionScore)}>{suggestionScore}</span>
+          <span>
+            Section {suggestion[0]!.section}, row {suggestion[0]!.row}, {suggestion.length === 1 ? `seat ${suggestion[0]!.number}` : `seats ${suggestion[0]!.number}–${suggestion.at(-1)!.number}`}
+            <small>The best {suggestion.length === 1 ? 'free seat' : `${suggestion.length} free seats side by side`} in the hall right now</small>
+          </span>
+          <button className="hall3d-full" onClick={() => setFocusedId(suggestion[0]!.id)}>Preview seat</button>
+          <button className="hall3d-full hall3d-take" onClick={() => { onGroup(suggestion.map(s => s.id)); setFinding(false); }}>{selected.size ? 'Swap my picks for these' : suggestion.length === 1 ? 'Pick it' : `Pick these ${suggestion.length}`}</button></>
+          : `No ${groupSize} free seats sit side by side. Try fewer.`}
+      </div>}
     </div>
   );
 }

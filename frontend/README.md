@@ -33,6 +33,8 @@ Each demo session gets a separate, randomly generated identity even when visitor
 
 Run `npm run typecheck` and `npm test` in this directory. Backend checks are documented in the backend package scripts.
 
+To run the browser regression suite on Windows, run `npm run build`, `npx playwright install chromium`, then `npm run test:visual`. Playwright starts the production frontend on port 3117 and supplies a deterministic event and seat stream. The checked-in image baselines use Windows Chromium with software rendering, matching the frontend CI job.
+
 ## Media credits
 
 The 3D cinema plays the **Sintel** trailer, (c) Blender Foundation, [durian.blender.org](https://durian.blender.org/), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) (`public/media/`). Fabric, leather, carpet and linen relief textures are from [Poly Haven](https://polyhaven.com/) (`velour_velvet`, `leather_red_02`, `dirty_carpet`, `rough_linen`), CC0, resized to 512 px (`public/textures/`).

@@ -76,4 +76,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # A `frontend` job (lint, typecheck, build) is added in Phase 8.
+  frontend:
+    name: Frontend layout, build and visual checks
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: npm run test:visual
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: hall-visual-diffs
+          path: frontend/test-results

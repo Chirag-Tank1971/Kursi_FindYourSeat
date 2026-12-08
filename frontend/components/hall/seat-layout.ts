@@ -80,6 +80,7 @@ export const HALL = {
   crossAisle: 1.6,
   /** Seated eye height above the floor. */
   eyeHeight: 1.15,
+  eyeDepth: 0.08,
   /** Sightline clearance over the row in front (C-value). */
   cValue: 0.12,
   screenAspect: 2.39,
@@ -102,7 +103,12 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
   const sections = [...new Set(seats.map((s) => s.section))].sort(byLabel);
   const seatsOf = (section: string) => seats.filter((s) => s.section === section);
   const rowsOf = (section: string) => [...new Set(seatsOf(section).map((s) => s.row))].sort(byLabel);
-  const pitchOf = (section: string) => seatsOf(section).some((seat) => seat.category === 'recliner') ? 0.8 : HALL.seatPitch;
+  const pitches = new Map<string, number>();
+  for (const seat of seats) {
+    const pitch = seat.category === 'recliner' ? 0.8 : seat.category === 'premium' ? 0.72 : seat.category === 'classic' ? 0.58 : 0.6;
+    pitches.set(seat.section, Math.max(pitches.get(seat.section) ?? 0, pitch));
+  }
+  const pitchOf = (section: string) => pitches.get(section)!;
   const widthOf = (section: string) => {
     const counts = new Map<string, number>();
     for (const s of seatsOf(section)) counts.set(s.row, (counts.get(s.row) ?? 0) + 1);
@@ -169,7 +175,7 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
         const prevEye = prev.floorY + HALL.eyeHeight;
         // Raise this row so the line from its eyes to the screen's bottom edge
         // passes C-value above the eyes in front: E = S + (E' + C - S) · D / D'.
-        const eye = HALL.screenBottom + ((prevEye + HALL.cValue - HALL.screenBottom) * z) / prev.z;
+        const eye = HALL.screenBottom + ((prevEye + HALL.cValue - HALL.screenBottom) * (z + HALL.eyeDepth)) / (prev.z + HALL.eyeDepth);
         rows.push({ z, floorY: Math.max(prev.floorY, eye - HALL.eyeHeight), zone: zoneIndex });
       }
       const hasRecliner = group.some((section) => {
@@ -198,7 +204,7 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
             position: [x, row.floorY, row.z],
             rotationY: 0,
             // Eyes sit a little behind the cushion centre, towards the backrest.
-            eye: [x, row.floorY + HALL.eyeHeight, row.z + 0.08],
+            eye: [x, row.floorY + HALL.eyeHeight, row.z + HALL.eyeDepth],
             hallRow,
           });
         });
@@ -224,6 +230,126 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
 /** Horizontal angle the screen fills, seen from a distance (degrees). */
 export function viewingAngleDeg(layout: HallLayout, distance: number): number {
   return (2 * Math.atan(layout.screen.width / 2 / distance) * 180) / Math.PI;
+}
+
+/** A booking preference for a centred, moderately immersive picture. */
+export function seatView(layout: HallLayout, seat: SeatPlacement) {
+  const [x, y, z] = seat.eye;
+  const depth = z - layout.screen.z;
+  const degrees = 180 / Math.PI;
+  const half = layout.screen.width / 2;
+  const angle = (Math.atan2(half - x, depth) - Math.atan2(-half - x, depth)) * degrees;
+  const distance = Math.hypot(x, depth);
+  const turn = Math.atan2(Math.abs(x), depth) * degrees;
+  const tilt = Math.atan2(layout.screen.bottom + layout.screen.height / 2 - y, distance) * degrees;
+  const penalty = Math.abs(angle - 42) + turn + Math.max(0, tilt - 12);
+  const strain = tilt > 20 || turn > 32 || angle > 60;
+  const rating = strain ? 'Neck strain' : penalty <= 15 ? 'Great' : 'Good';
+  return { angle, distance, turn, tilt, strain, rating, penalty };
+}
+
+export type ViewLabel = 'Excellent view' | 'Great view' | 'Good view' | 'Fair view' | 'Neck strain';
+
+export interface SeatScore {
+  /** 0-100, higher is better. */
+  score: number;
+  label: ViewLabel;
+  /** One plain sentence saying why. */
+  reason: string;
+  /** Metres from the eyes to the middle of the screen's base line. */
+  distance: number;
+  /** Degrees of your view the screen fills, side to side. */
+  fills: number;
+  /** Degrees you turn your head from straight ahead to the screen centre. */
+  offCentre: number;
+}
+
+/** Score bands, shared by the label and the best-view zone. */
+export const SCORE = { excellent: 85, great: 70, good: 55, strainCap: 45 } as const;
+
+/**
+ * A booking-friendly score for one seat: 100 minus twice the seatView
+ * penalty, so a screen filling ~42° straight ahead with no looking up scores
+ * 100, and every degree off that costs two points. Seats that strain the
+ * neck are capped below "good" whatever else they get right.
+ */
+export function seatScore(layout: HallLayout, seat: SeatPlacement): SeatScore {
+  const view = seatView(layout, seat);
+  let score = Math.round(Math.max(0, Math.min(100, 100 - 2 * view.penalty)));
+  if (view.strain) score = Math.min(score, SCORE.strainCap);
+  const label: ViewLabel = view.strain ? 'Neck strain'
+    : score >= SCORE.excellent ? 'Excellent view'
+    : score >= SCORE.great ? 'Great view'
+    : score >= SCORE.good ? 'Good view'
+    : 'Fair view';
+
+  const size = Math.abs(view.angle - 42);
+  const side = view.turn;
+  const look = Math.max(0, view.tilt - 12);
+  let reason: string;
+  if (view.strain) {
+    reason = view.tilt > 20 ? 'Close and low, so you will look up at the screen the whole film.'
+      : view.turn > 32 ? 'Far to the side, so you will sit with your head turned.'
+      : 'Very close, so the screen is wider than you can take in at once.';
+  } else if (view.penalty <= 6) {
+    reason = 'Centred, and the screen fills your view.';
+  } else if (size >= side && size >= look) {
+    reason = view.angle > 42 ? 'Close to the screen, so you will move your eyes to take it all in.' : 'Further back, so the screen looks a little smaller.';
+  } else if (side >= look) {
+    reason = 'Off to the side, so the picture is a little angled.';
+  } else {
+    reason = 'Low and near the front, so you will look up a little.';
+  }
+
+  return { score, label, reason, distance: view.distance, fills: view.angle, offCentre: view.turn };
+}
+
+/** Score of a group of seats: the average, so one weak seat pulls it down. */
+export function groupScore(layout: HallLayout, ids: readonly string[]): number {
+  const scores = ids.flatMap((id) => {
+    const placement = layout.seats.get(id);
+    return placement ? [seatScore(layout, placement).score] : [];
+  });
+  return scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+}
+
+/**
+ * The best-view zone: seats scoring "excellent". In a hall where no seat gets
+ * there (very wide or very shallow rooms), the top fifth of seats instead, so
+ * the zone always points somewhere.
+ */
+export function bestViewZone(layout: HallLayout): Set<string> {
+  const scored = [...layout.seats.values()].map((p) => ({ id: p.id, score: seatScore(layout, p).score }));
+  if (!scored.length) return new Set();
+  const excellent = scored.filter((s) => s.score >= SCORE.excellent);
+  if (excellent.length) return new Set(excellent.map((s) => s.id));
+  scored.sort((a, b) => b.score - a.score);
+  const cut = scored[Math.max(0, Math.ceil(scored.length / 5) - 1)]!.score;
+  return new Set(scored.filter((s) => s.score >= cut && s.score >= SCORE.good).map((s) => s.id));
+}
+
+export function findTogether<T extends SeatLabel & { state: string }>(seats: readonly T[], layout: HallLayout, count: number): T[] {
+  if (!Number.isInteger(count) || count < 1) return [];
+  const rows = new Map<string, T[]>();
+  for (const seat of seats) {
+    if (seat.state !== 'available') continue;
+    const key = JSON.stringify([seat.section, seat.row]);
+    const row = rows.get(key) ?? [];
+    row.push(seat);
+    rows.set(key, row);
+  }
+  let best: T[] = [];
+  let bestScore = Infinity;
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.number - b.number);
+    for (let i = 0; i <= row.length - count; i++) {
+      if (row[i + count - 1]!.number - row[i]!.number !== count - 1) continue;
+      const block = row.slice(i, i + count);
+      const score = block.reduce((sum, seat) => sum + seatView(layout, layout.seats.get(seat.id)!).penalty, 0);
+      if (score < bestScore) { best = block; bestScore = score; }
+    }
+  }
+  return best;
 }
 
 /** Unit vector a seat faces, derived from its rotation (towards the screen). */

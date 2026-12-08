@@ -8,11 +8,12 @@
  */
 
 import { useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useCinemaTextures, worldUVs } from './cinema-realism';
+import { HALL } from './seat-layout';
 
 const merge = (parts: THREE.BufferGeometry[]) => {
   const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
@@ -339,17 +340,17 @@ export function Curtains({ halfWidth, ceilingY, screenWidth, screenTop, stageTop
       {textures ? (
         <meshPhysicalMaterial
           key="velvet"
-          color="#4d0d16"
+          color="#5e1019"
           roughness={0.95}
           normalMap={textures.velvetNormal}
           normalScale={[0.5, 0.5]}
           sheen={1}
           sheenRoughness={0.5}
-          sheenColor="#c4606f"
+          sheenColor="#e27a86"
           side={THREE.DoubleSide}
         />
       ) : (
-        <meshPhysicalMaterial key="plain" color="#4d0d16" roughness={0.95} sheen={1} sheenColor="#c4606f" side={THREE.DoubleSide} />
+        <meshPhysicalMaterial key="plain" color="#5e1019" roughness={0.95} sheen={1} sheenColor="#e27a86" side={THREE.DoubleSide} />
       )}
     </mesh>
   );
@@ -364,6 +365,7 @@ export interface AudienceSpot {
   id: string;
   position: [number, number, number];
   pose: AudiencePose;
+  arrival: number;
 }
 
 const SKIN = ['#f3cfb3', '#e8b893', '#d9a07a', '#c68863', '#a86c48', '#8a5636', '#6b4128', '#4f2f1d'];
@@ -375,8 +377,8 @@ const EYES = '#2b1d16';
 
 const HAIR_STYLES = ['short', 'long', 'buzz'] as const;
 type HairStyle = (typeof HAIR_STYLES)[number];
-type PersonPart = 'skin' | 'top' | 'bottom' | 'shoes' | 'eyes' | HairStyle;
-const PERSON_PARTS: PersonPart[] = ['skin', 'top', 'bottom', 'shoes', 'eyes', ...HAIR_STYLES];
+type PersonPart = 'skin' | 'top' | 'bottom' | 'shoes' | 'eyes' | 'drink' | 'popcorn' | HairStyle;
+const PERSON_PARTS: PersonPart[] = ['skin', 'top', 'bottom', 'shoes', 'eyes', 'drink', 'popcorn', ...HAIR_STYLES];
 
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -423,7 +425,7 @@ function hairCap(radius: number, coverage: number, tip: number) {
  */
 function makePerson(pose: AudiencePose): Record<PersonPart, THREE.BufferGeometry> {
   const reclined = pose === 'reclined';
-  const parts: Record<PersonPart, THREE.BufferGeometry[]> = { skin: [], top: [], bottom: [], shoes: [], eyes: [], short: [], long: [], buzz: [] };
+  const parts: Record<PersonPart, THREE.BufferGeometry[]> = { skin: [], top: [], bottom: [], shoes: [], eyes: [], short: [], long: [], buzz: [], drink: [], popcorn: [] };
   // Upper body (torso, shoulders, head): leans back with a recliner.
   const upper: Partial<Record<PersonPart, THREE.BufferGeometry[]>> = {};
   const add = (part: PersonPart, g: THREE.BufferGeometry, isUpper = true) => {
@@ -442,6 +444,10 @@ function makePerson(pose: AudiencePose): Record<PersonPart, THREE.BufferGeometry
       .multiply(new THREE.Matrix4().makeRotationX(0.22))
       .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
   }
+  // Align the model's eye sockets after the hip rotation with the same
+  // reference used by the camera and C-value calculation.
+  const eye = v3(0, 1.19, 0.009).applyMatrix4(lean);
+  lean.premultiply(new THREE.Matrix4().makeTranslation(0, HALL.eyeHeight - eye.y, HALL.eyeDepth - eye.z));
 
   // Torso: a lathe profile (hips, waist, chest, shoulders), flattened front to back.
   const profile = [[0.001, 0.5], [0.14, 0.51], [0.155, 0.6], [0.146, 0.72], [0.165, 0.85], [0.18, 0.94], [0.15, 1.0], [0.06, 1.035], [0.001, 1.04]]
@@ -481,7 +487,19 @@ function makePerson(pose: AudiencePose): Record<PersonPart, THREE.BufferGeometry
   add('short', hairCap(0.106, 1.75, 0.55).translate(0, 1.17, 0.1));
   add('buzz', hairCap(0.102, 1.6, 0.5).translate(0, 1.17, 0.1));
   add('long', hairCap(0.107, 1.8, 0.5).translate(0, 1.17, 0.1));
-  add('long', bend(new RoundedBoxGeometry(0.2, 0.3, 0.06, 2, 0.025), -0.8).translate(0, 1.07, 0.18));
+  for (let lock = -2; lock <= 2; lock++) {
+    const x = lock * 0.035;
+    add('long', new THREE.SphereGeometry(1, 8, 7).scale(0.045, 0.205 - Math.abs(x) * 0.4, 0.045)
+      .rotateX(-0.48).translate(x, 1.01, 0.27));
+  }
+  // Cups fit into the cup ring. The open popcorn tub rests on the thighs.
+  add('drink', new THREE.CylinderGeometry(0.04, 0.03, 0.13, 10).translate(reclined ? 0.33 : 0.27, armY + 0.04, -0.25), false);
+  add('drink', new THREE.CylinderGeometry(0.004, 0.004, 0.09, 5).rotateZ(0.12).translate(reclined ? 0.33 : 0.27, armY + 0.14, -0.25), false);
+  add('popcorn', new THREE.CylinderGeometry(0.085, 0.06, 0.14, 12).translate(0, hipY + 0.13, -0.19), false);
+  for (let k = 0; k < 13; k++) {
+    const r = 0.066 * Math.sqrt(k / 13);
+    add('popcorn', new THREE.IcosahedronGeometry(0.021).translate(r * Math.cos(k * 2.4), hipY + 0.20, -0.19 + r * Math.sin(k * 2.4)), false);
+  }
 
   // Lower body: stays put (hips on the cushion, feet on the floor or leg rest).
   add('bottom', new THREE.SphereGeometry(1, 14, 10).scale(0.17, 0.1, 0.14).translate(0, hipY + 0.005, 0.1), false);
@@ -511,33 +529,75 @@ function makePerson(pose: AudiencePose): Record<PersonPart, THREE.BufferGeometry
   return result;
 }
 
-function partMaterial(part: PersonPart, cloth: THREE.Texture | null) {
+type MotionUniform = { value: number };
+
+// All parts of one person use the same phase, including independently batched hair.
+function animateAudience(shader: THREE.WebGLProgramParametersWithUniforms, clock: MotionUniform) {
+  shader.uniforms.cinemaTime = clock;
+  shader.vertexShader = 'uniform float cinemaTime; attribute vec2 audienceTiming;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    #include <begin_vertex>
+    float phase = dot(instanceMatrix[3].xz, vec2(1.7, 2.3));
+    float time = max(cinemaTime, 0.0);
+    float moving = step(0.0, cinemaTime);
+    float upper = smoothstep(0.65, 1.04, position.y);
+    transformed.x += moving * upper * 0.011 * sin(time * 0.7 + phase);
+    float turn = moving * smoothstep(1.02, 1.12, position.y) * 0.18 * pow(max(0.0, sin(time * 0.29 + phase)), 6.0);
+    vec2 neck = transformed.xz - vec2(0.0, 0.1);
+    transformed.xz = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * neck + vec2(0.0, 0.1);
+    float hand = moving * audienceTiming.y * smoothstep(0.10, 0.22, position.x) * smoothstep(0.05, 0.22, -position.z)
+      * smoothstep(0.59, 0.65, position.y) * (1.0 - smoothstep(0.75, 0.81, position.y));
+    float bite = hand * pow(max(0.0, sin(time * 0.55 + phase)), 5.0);
+    transformed.xyz += vec3(-0.20, 0.40, 0.17) * bite;
+    transformed.y += moving * 0.32 * (1.0 - smoothstep(0.0, 0.7, time - audienceTiming.x));
+  `);
+}
+
+function partMaterial(part: PersonPart, cloth: THREE.Texture | null, motion: THREE.Material['onBeforeCompile']) {
   switch (part) {
     case 'skin':
-      return <meshStandardMaterial roughness={0.6} />;
+      return <meshStandardMaterial onBeforeCompile={motion} roughness={0.6} />;
     case 'top':
     case 'bottom':
       return cloth
-        ? <meshStandardMaterial key="cloth" roughness={0.92} normalMap={cloth} normalScale={[0.45, 0.45]} />
-        : <meshStandardMaterial key="plain" roughness={0.92} />;
+        ? <meshStandardMaterial onBeforeCompile={motion} key="cloth" roughness={0.92} normalMap={cloth} normalScale={[0.45, 0.45]} />
+        : <meshStandardMaterial onBeforeCompile={motion} key="plain" roughness={0.92} />;
     case 'shoes':
-      return <meshStandardMaterial roughness={0.45} />;
+    case 'drink':
+    case 'popcorn':
+      return <meshStandardMaterial onBeforeCompile={motion} roughness={0.45} />;
     case 'eyes':
-      return <meshStandardMaterial roughness={0.3} />;
+      return <meshStandardMaterial onBeforeCompile={motion} roughness={0.3} />;
     default:
       // Hair is an open shell: draw both sides so it never looks hollow.
-      return <meshStandardMaterial roughness={0.55} side={THREE.DoubleSide} />;
+      return <meshPhysicalMaterial onBeforeCompile={motion} roughness={0.75} sheen={0.35} sheenColor="#91847e" side={THREE.DoubleSide} />;
   }
 }
 
-function AudienceGroup({ model, spots, cloth }: { model: Record<PersonPart, THREE.BufferGeometry>; spots: AudienceSpot[]; cloth: THREE.Texture | null }) {
+// Keep buffers across seat updates and camera moves. Each model belongs to one
+// batch, so its instance attributes can grow safely in powers of two.
+function audienceCapacity(count: number) {
+  return THREE.MathUtils.ceilPowerOfTwo(Math.max(1, count));
+}
+
+function audienceTiming(geometry: THREE.BufferGeometry, count: number) {
+  let attribute = geometry.getAttribute('audienceTiming') as THREE.InstancedBufferAttribute | undefined;
+  if (!attribute || attribute.count < count) {
+    if (attribute) geometry.dispose();
+    attribute = new THREE.InstancedBufferAttribute(new Float32Array(audienceCapacity(count) * 2), 2);
+    geometry.setAttribute('audienceTiming', attribute);
+  }
+  return attribute;
+}
+
+function AudienceGroup({ model, spots, cloth, motion }: { model: Record<PersonPart, THREE.BufferGeometry>; spots: AudienceSpot[]; cloth: THREE.Texture | null; motion: THREE.Material['onBeforeCompile'] }) {
   const meshes = useRef<Partial<Record<PersonPart, THREE.InstancedMesh | null>>>({});
   const invalidate = useThree((state) => state.invalidate);
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const counts: Record<PersonPart, number> = { skin: 0, top: 0, bottom: 0, shoes: 0, eyes: 0, short: 0, long: 0, buzz: 0 };
+    const counts: Record<PersonPart, number> = { skin: 0, top: 0, bottom: 0, shoes: 0, eyes: 0, short: 0, long: 0, buzz: 0, drink: 0, popcorn: 0 };
+    for (const part of PERSON_PARTS) audienceTiming(model[part], spots.length);
     const pick = (list: string[], key: string) => list[Math.floor(hash(key) * list.length)]!;
     for (const spot of spots) {
       dummy.position.set(...spot.position);
@@ -545,8 +605,8 @@ function AudienceGroup({ model, spots, cloth }: { model: Record<PersonPart, THRE
       // cloned. Kept small: hands must stay on the armrests and heads near
       // the eye height the sightlines are designed around.
       const build = 0.95 + 0.1 * hash(`${spot.id}b`);
-      dummy.scale.set(build, 0.985 + 0.03 * hash(`${spot.id}h`), build);
-      dummy.rotation.set(0, (hash(`${spot.id}r`) - 0.5) * 0.1, (hash(`${spot.id}l`) - 0.5) * 0.05);
+      dummy.scale.set(build, 1, build);
+      dummy.rotation.set(0, (hash(`${spot.id}r`) - 0.5) * 0.1, 0);
       dummy.updateMatrix();
       const r = hash(`${spot.id}s`);
       const style: HairStyle = r < 0.4 ? 'short' : r < 0.8 ? 'long' : 'buzz';
@@ -556,12 +616,19 @@ function AudienceGroup({ model, spots, cloth }: { model: Record<PersonPart, THRE
         bottom: pick(BOTTOMS, `${spot.id}p`),
         shoes: pick(SHOES, `${spot.id}f`),
         eyes: EYES,
+        drink: '#b76748',
+        popcorn: '#dfb767',
         [style]: pick(HAIR, `${spot.id}c`),
       };
-      for (const part of ['skin', 'top', 'bottom', 'shoes', 'eyes', style] as PersonPart[]) {
+      const props: PersonPart[] = ['skin', 'top', 'bottom', 'shoes', 'eyes', style];
+      const snack = hash(spot.id + 'snack');
+      if (snack < 0.22) props.push('popcorn');
+      else if (snack < 0.43) props.push('drink');
+      for (const part of props) {
         const mesh = meshes.current[part];
         if (!mesh) continue;
         const i = counts[part]++;
+        model[part].getAttribute('audienceTiming').setXY(i, spot.arrival, snack < 0.22 ? 1 : 0);
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color.set(colors[part]!));
       }
@@ -570,15 +637,16 @@ function AudienceGroup({ model, spots, cloth }: { model: Record<PersonPart, THRE
       const mesh = meshes.current[part];
       if (!mesh) continue;
       mesh.count = counts[part];
+      model[part].getAttribute('audienceTiming').needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
     invalidate();
-  }, [spots, invalidate]);
+  }, [model, spots, invalidate]);
 
   // Buffers sized for this group; `count` above draws only the people present.
-  const capacity = Math.max(1, spots.length);
+  const capacity = audienceCapacity(spots.length);
   return (
     <group key={capacity}>
       {PERSON_PARTS.map((part) => (
@@ -588,36 +656,77 @@ function AudienceGroup({ model, spots, cloth }: { model: Record<PersonPart, THRE
           args={[model[part], undefined, capacity]}
           raycast={() => null}
         >
-          {partMaterial(part, cloth)}
+          {partMaterial(part, cloth, motion)}
         </instancedMesh>
       ))}
     </group>
   );
 }
 
-/**
- * Seated people in the taken seats: shaped torso, arms resting on the
- * armrests, hands, legs, shoes, a head with ears, nose, eyes and brows, and
- * one of three hairstyles; varied skin tones, clothes and builds. Seen from
- * a seat they are the heads and shoulders in front of you, which is exactly
- * what people worry about when they pick a seat. Recliner occupants lie back
- * with their feet up. Built in code (no model download); 16 draw calls for
- * any number of people.
- */
-export function Audience({ spots }: { spots: AudienceSpot[] }) {
+/** Distant heads and shoulders share one low-polygon mesh and one material. */
+function DistantAudience({ spots, motion }: { spots: AudienceSpot[]; motion: THREE.Material['onBeforeCompile'] }) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  const geometry = useMemo(() => {
+    const parts = [
+      [new THREE.SphereGeometry(1, 8, 5).scale(0.2, 0.27, 0.12).translate(0, 0.81, 0.11), '#47404a'],
+      [new THREE.SphereGeometry(1, 8, 5).scale(0.095, 0.12, 0.105).translate(0, HALL.eyeHeight, 0.10), '#be937a'],
+      [new THREE.SphereGeometry(0.107, 8, 4, 0, Math.PI * 2, 0, 1.8).rotateX(0.4).translate(0, HALL.eyeHeight + 0.02, 0.11), '#362a27'],
+    ] as const;
+    for (const [part, tint] of parts) {
+      const color = new THREE.Color(tint);
+      const colors = new THREE.Float32BufferAttribute(new Float32Array(part.getAttribute('position').count * 3), 3);
+      for (let i = 0; i < colors.count; i++) colors.setXYZ(i, color.r, color.g, color.b);
+      part.setAttribute('color', colors);
+    }
+    return merge(parts.map(([part]) => part));
+  }, []);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useLayoutEffect(() => {
+    if (!mesh.current) return;
+    const transform = new THREE.Matrix4();
+    const timing = audienceTiming(geometry, spots.length);
+    spots.forEach((s,i) => {
+      mesh.current!.setMatrixAt(i, transform.makeTranslation(...s.position));
+      timing.setXY(i, s.arrival, 0);
+    });
+    timing.needsUpdate = true;
+    mesh.current.count = spots.length;
+    mesh.current.instanceMatrix.needsUpdate = true;
+    mesh.current.computeBoundingSphere();
+  }, [spots, geometry]);
+  return <instancedMesh ref={mesh} args={[geometry, undefined, audienceCapacity(spots.length)]} raycast={() => null}>
+    <meshStandardMaterial vertexColors onBeforeCompile={motion} roughness={0.9} />
+  </instancedMesh>;
+}
+
+export function Audience({ spots, frozen }: { spots: AudienceSpot[]; frozen: boolean }) {
+  const camera = useThree(state => state.camera);
+  const [anchor, setAnchor] = useState(() => camera.position.clone());
+  const clock = useMemo(() => ({ value: -1 }), []);
+  const motion = useMemo<THREE.Material['onBeforeCompile']>(() => shader => animateAudience(shader, clock), [clock]);
+  useFrame(() => {
+    clock.value = frozen ? -1 : performance.now() / 1000;
+    if (spots.length && camera.position.distanceToSquared(anchor) > 9) setAnchor(camera.position.clone());
+  });
   const models = useMemo(() => ({ upright: makePerson('upright'), reclined: makePerson('reclined') }), []);
   useEffect(() => () => {
     for (const model of Object.values(models)) for (const g of Object.values(model)) g.dispose();
   }, [models]);
   const textures = useCinemaTextures();
-  const byPose = useMemo(
-    () => ({ upright: spots.filter((s) => s.pose === 'upright'), reclined: spots.filter((s) => s.pose === 'reclined') }),
-    [spots],
-  );
+  const byPose = useMemo(() => {
+    const groups: Record<AudiencePose | 'far', AudienceSpot[]> = { upright: [], reclined: [], far: [] };
+    for (const s of spots) {
+      const [x,y,z] = s.position;
+      const distanceSq = (anchor.x-x)**2 + (anchor.y-y-1)**2 + (anchor.z-z)**2;
+      groups[distanceSq > 11**2 ? 'far' : s.pose].push(s);
+    }
+    return groups;
+  }, [spots, anchor]);
   return (
     <>
-      <AudienceGroup model={models.upright} spots={byPose.upright} cloth={textures?.seat.wovenNormal ?? null} />
-      <AudienceGroup model={models.reclined} spots={byPose.reclined} cloth={textures?.seat.wovenNormal ?? null} />
+      {byPose.upright.length > 0 && <AudienceGroup model={models.upright} spots={byPose.upright} cloth={textures?.seat.wovenNormal ?? null} motion={motion} />}
+      {byPose.reclined.length > 0 && <AudienceGroup model={models.reclined} spots={byPose.reclined} cloth={textures?.seat.wovenNormal ?? null} motion={motion} />}
+      {byPose.far.length > 0 && <DistantAudience spots={byPose.far} motion={motion} />}
     </>
   );
 }
