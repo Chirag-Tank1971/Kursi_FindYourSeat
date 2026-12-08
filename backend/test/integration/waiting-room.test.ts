@@ -5,8 +5,23 @@ import { admitWaitingRoom } from '../../src/modules/waiting-room/waiting-room';
 import { createTestDeps, resetDatabase } from '../helpers/deps';
 import { createUsers, newKey } from '../helpers/fixtures';
 
+it('rejects queue entry when the admission worker is disabled', async () => {
+  const deps = createTestDeps({ ENABLE_WAITING_ROOM_WORKER: false });
+  try {
+    await resetDatabase(deps.db);
+    const [user] = await createUsers(deps.db, deps.config, 1);
+    const response = await request(createApp(deps))
+      .post(`/events/${randomUUID()}/waiting-room/join`)
+      .set('authorization', user!.auth);
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe('WAITING_ROOM_UNAVAILABLE');
+  } finally {
+    await deps.close();
+  }
+});
+
 it('admits users in order and enforces a user- and event-bound admission on holds', async () => {
-  const deps = createTestDeps();
+  const deps = createTestDeps({ ENABLE_WAITING_ROOM_WORKER: true });
   try {
     await resetDatabase(deps.db);
     const eventId = randomUUID();

@@ -22,6 +22,30 @@ const layout = computeHallLayout(demoSeats());
 const placements = [...layout.seats.values()];
 const of = (id: string) => layout.seats.get(id)!;
 
+test('demo category bands run from stalls at the screen to recliners at the back', () => {
+  const seats = demoSeats().map((seat): SeatLabel => ({
+    ...seat,
+    category: ['D', 'E'].includes(seat.section) ? 'classic' : ['I', 'J'].includes(seat.row) ? 'recliner' : ['E', 'F', 'G', 'H'].includes(seat.row) ? 'premium' : 'prime',
+  }));
+  const result = computeHallLayout(seats);
+  const depths = (category: SeatLabel['category']) => seats.filter((seat) => seat.category === category).map((seat) => result.seats.get(seat.id)!.position[2]);
+  assert.ok(Math.max(...depths('classic')) < Math.min(...depths('prime')));
+  assert.ok(Math.max(...depths('prime')) < Math.min(...depths('premium')));
+  assert.ok(Math.max(...depths('premium')) < Math.min(...depths('recliner')));
+  assert.deepEqual([...new Set(seats.filter((seat) => seat.category === 'recliner').map((seat) => seat.row))].sort(), ['I', 'J']);
+});
+
+test('recliner sections have wider seats and more room between rows', () => {
+  const seats: SeatLabel[] = [
+    { id: 'a1', section: 'A', row: 'A', number: 1, category: 'recliner' },
+    { id: 'a2', section: 'A', row: 'A', number: 2, category: 'recliner' },
+    { id: 'b1', section: 'A', row: 'B', number: 1, category: 'recliner' },
+  ];
+  const result = computeHallLayout(seats);
+  assert.ok(result.seats.get('a2')!.position[0] - result.seats.get('a1')!.position[0] >= 0.8 - 1e-9);
+  assert.ok(result.seats.get('b1')!.position[2] - result.seats.get('a1')!.position[2] >= 1.65 - 1e-9);
+});
+
 test('every seat gets exactly one placement', () => {
   assert.equal(layout.seats.size, 500);
 });

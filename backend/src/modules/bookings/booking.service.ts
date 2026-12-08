@@ -125,7 +125,7 @@ async function loadBookingView(
                  THEN 'EXPIRED' ELSE b.status END AS status,
             COALESCE(json_agg(json_build_object(
                 'id', s.id, 'section', s.section, 'row', s.row_label,
-                'number', s.seat_number, 'pricePaise', s.price_paise)
+                'number', s.seat_number, 'pricePaise', s.price_paise, 'category', s.category)
               ORDER BY s.section, s.row_label, s.seat_number), '[]') AS seats
      FROM bookings b
      JOIN booking_seats bs ON bs.booking_id = b.id

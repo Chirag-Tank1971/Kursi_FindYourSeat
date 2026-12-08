@@ -7,6 +7,52 @@ import { seatChannel } from '../../modules/seat-stream/seat-stream';
 
 export function seatStreamRouter(deps: { db: Pool; redis: Redis }): Router {
   const router = Router();
+  // Redis pub/sub connections cannot run regular commands. Share one subscriber
+  // between all viewers of this API instance instead of one per browser tab.
+  let subscriber: Redis | undefined;
+  const listeners = new Map<string, Set<(version: string) => void>>();
+  const subscriptions = new Map<string, Promise<unknown>>();
+
+  function removeListener(channel: string, listener: (version: string) => void): void {
+    const channelListeners = listeners.get(channel);
+    channelListeners?.delete(listener);
+    if (channelListeners?.size === 0) listeners.delete(channel);
+    // Disconnect once the last viewer leaves. Subscriptions for unused channels
+    // remain until then, avoiding unsubscribe/subscribe races between requests.
+    if (listeners.size === 0 && subscriber) {
+      subscriber.disconnect();
+      subscriber = undefined;
+      subscriptions.clear();
+    }
+  }
+
+  async function addListener(channel: string, listener: (version: string) => void): Promise<void> {
+    if (!subscriber) {
+      subscriber = deps.redis.duplicate();
+      subscriber.on('error', () => {
+        // Clients continue polling and EventSource reconnects if the stream closes.
+      });
+      subscriber.on('message', (incoming, version) => {
+        if (!/^\d+$/.test(version)) return;
+        for (const notify of listeners.get(incoming) ?? []) notify(version);
+      });
+    }
+    const channelListeners = listeners.get(channel) ?? new Set();
+    channelListeners.add(listener);
+    listeners.set(channel, channelListeners);
+    let pending = subscriptions.get(channel);
+    if (!pending) {
+      pending = subscriber.subscribe(channel);
+      subscriptions.set(channel, pending);
+    }
+    try {
+      await pending;
+    } catch (err) {
+      if (subscriptions.get(channel) === pending) subscriptions.delete(channel);
+      removeListener(channel, listener);
+      throw err;
+    }
+  }
   router.get('/events/:id/seats/stream', async (req, res) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const event = await deps.db.query(`SELECT 1 FROM events WHERE id = $1 AND status <> 'draft'`, [
@@ -25,27 +71,25 @@ export function seatStreamRouter(deps: { db: Pool; redis: Redis }): Router {
         true,
       );
     }
-    const subscriber = deps.redis.duplicate();
     let closed = false;
     const timers: { heartbeat?: NodeJS.Timeout } = {};
     const close = () => {
       if (closed) return;
       closed = true;
       clearInterval(timers.heartbeat);
-      subscriber.disconnect();
+      removeListener(channel, notify);
     };
     res.once('close', close);
-    subscriber.on('error', (err) => req.log.warn({ err }, 'seat stream Redis error'));
-    subscriber.on('message', (incoming, version) => {
-      if (incoming !== channel || closed || !/^\d+$/.test(version)) return;
+    const notify = (version: string) => {
+      if (closed) return;
       if (res.writableLength > 64 * 1024) {
         res.destroy();
         return;
       }
       res.write(`id: ${version}\nevent: invalidate\ndata: {}\n\n`);
-    });
+    };
     try {
-      await subscriber.subscribe(channel);
+      await addListener(channel, notify);
     } catch {
       close();
       throw new AppError(

@@ -29,6 +29,7 @@ export interface SeatLabel {
   section: string;
   row: string;
   number: number;
+  category?: 'classic' | 'prime' | 'premium' | 'recliner' | 'wheelchair' | 'companion';
 }
 
 export interface SeatPlacement {
@@ -101,10 +102,11 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
   const sections = [...new Set(seats.map((s) => s.section))].sort(byLabel);
   const seatsOf = (section: string) => seats.filter((s) => s.section === section);
   const rowsOf = (section: string) => [...new Set(seatsOf(section).map((s) => s.row))].sort(byLabel);
+  const pitchOf = (section: string) => seatsOf(section).some((seat) => seat.category === 'recliner') ? 0.8 : HALL.seatPitch;
   const widthOf = (section: string) => {
     const counts = new Map<string, number>();
     for (const s of seatsOf(section)) counts.set(s.row, (counts.get(s.row) ?? 0) + 1);
-    return Math.max(1, ...counts.values()) * HALL.seatPitch;
+    return Math.max(1, ...counts.values()) * pitchOf(section);
   };
 
   // Zones listed back to front: the first sections get the back (best) zone.
@@ -170,7 +172,11 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
         const eye = HALL.screenBottom + ((prevEye + HALL.cValue - HALL.screenBottom) * z) / prev.z;
         rows.push({ z, floorY: Math.max(prev.floorY, eye - HALL.eyeHeight), zone: zoneIndex });
       }
-      z += HALL.rowPitch;
+      const hasRecliner = group.some((section) => {
+        const labels = rowsOf(section);
+        return seatsOf(section).some((seat) => seat.category === 'recliner' && (seat.row === labels[r] || seat.row === labels[r + 1]));
+      });
+      z += hasRecliner ? 1.65 : HALL.rowPitch;
     }
     z += HALL.crossAisle;
   });
@@ -186,7 +192,7 @@ export function computeHallLayout(seats: readonly SeatLabel[]): HallLayout {
           .sort((a, b) => a.number - b.number);
         inRow.forEach((seat, i) => {
           // Seats placed by rank (not number) so gaps in numbering never overlap.
-          const x = blockLeft.get(section)! + (i + 0.5) * HALL.seatPitch;
+          const x = blockLeft.get(section)! + (i + 0.5) * pitchOf(section);
           placements.set(seat.id, {
             id: seat.id,
             position: [x, row.floorY, row.z],

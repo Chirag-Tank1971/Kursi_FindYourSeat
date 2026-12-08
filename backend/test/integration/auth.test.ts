@@ -33,6 +33,25 @@ describe('dev login and authentication', () => {
     expect(second.body.user.id).toBe(first.body.user.id);
   });
 
+  it('creates separate demo identities for visitors with the same display name', async () => {
+    const first = await request(app).post('/auth/demo-session').send({ name: 'asha' });
+    const second = await request(app).post('/auth/demo-session').send({ name: 'asha' });
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.user.name).toBe('asha');
+    expect(second.body.user.id).not.toBe(first.body.user.id);
+  });
+
+  it('does not expose name-only development login in production', async () => {
+    const production = createApp({
+      ...deps,
+      config: { ...deps.config, NODE_ENV: 'production', ENABLE_DEMO_MODE: true },
+    });
+    expect((await request(production).post('/auth/dev-login').send({ name: 'asha' })).status).toBe(
+      404,
+    );
+  });
+
   it('accepts a name with single spaces between words', async () => {
     const res = await request(app).post('/auth/dev-login').send({ name: 'Asha Rao' });
     expect(res.status).toBe(200);

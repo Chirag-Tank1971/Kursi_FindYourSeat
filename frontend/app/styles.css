@@ -15,6 +15,8 @@
 .hall3d-tip span{color:var(--lime)}
 .hall3d-hint{position:absolute;left:18px;top:16px;display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;letter-spacing:.4px;pointer-events:none}
 .hall3d-hint-sub{font-weight:400;color:#a8a59c;font-size:11px}
+.hall3d-credit{position:absolute;right:16px;bottom:10px;font-size:9px;letter-spacing:.3px;color:rgba(207,204,194,.45);pointer-events:none}
+.hall3d[data-mode="seat"] .hall3d-credit{display:none}
 .hall3d.is-full{position:fixed;inset:0;z-index:1000;height:100vh;height:100dvh;min-height:0;margin:0}
 .hall3d:fullscreen{width:100%;height:100%}
 .hall3d-tools{position:absolute;right:16px;top:14px;display:flex;align-items:center;gap:14px}
@@ -44,3 +46,43 @@
    keeps its last pixel size, so without this the panel could never shrink when
    the window narrows (e.g. rotating a phone) and the page would scroll sideways. */
 .seat-panel{min-width:0}
+.seat-controls{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
+.live-indicator{font-size:11px;color:#77756e;white-space:nowrap}
+.live-indicator i{display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:#c19b4b}
+.live-indicator.live i{background:#6f9d43}
+.seat-notice{background:#f3f1dc;color:#5f592b}
+@media(max-width:900px){.seat-controls{align-items:flex-start}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
+
+/* Auditorium controls are intentionally high contrast over the dark scene. */
+.hall3d{border:1px solid #302a29;box-shadow:0 20px 45px rgba(35,25,21,.16)}
+.hall3d-hint{padding:11px 13px;background:rgba(20,18,18,.78);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(8px)}
+.hall3d-hint-sub{color:#ded8cd}
+.hall3d-seatbar{background:linear-gradient(110deg,rgba(31,27,27,.96),rgba(22,21,20,.92));box-shadow:0 14px 40px rgba(0,0,0,.35);border-color:rgba(255,255,255,.16)}
+.hall3d-seatbar-info strong{font-family:'DM Serif Display',Georgia,serif;font-size:21px;font-weight:400;letter-spacing:.1px}
+.hall3d-seatbar-info span{color:#d2cdc2;line-height:1.4}
+.hall3d-nav,.hall3d-full{transition:border-color .2s,color .2s,background .2s}
+.hall3d-nav:hover:not(:disabled){background:#d6ed76;color:#22211f;border-color:#d6ed76}
+.hall3d-back{color:#e1dacf}
+.hall3d-loading{background:radial-gradient(ellipse at 50% 25%,#3a292a,#171517 70%);color:#eee6d7}
+.event-art{isolation:isolate;background-image:radial-gradient(circle at 77% 30%,rgba(255,255,255,.38) 0 12%,transparent 12.5%),linear-gradient(135deg,transparent 35%,rgba(65,45,39,.12))}
+.theme-1 .event-art{background-image:radial-gradient(circle at 77% 30%,rgba(255,255,255,.35) 0 15%,transparent 15.5%),linear-gradient(135deg,transparent 35%,rgba(50,70,43,.12))}
+.theme-2 .event-art{background-image:radial-gradient(circle at 77% 30%,rgba(255,255,255,.35) 0 15%,transparent 15.5%),linear-gradient(135deg,transparent 35%,rgba(35,43,73,.12))}
+.event-art-title{max-width:86%;font-size:clamp(30px,3.6vw,54px);line-height:.95;overflow-wrap:anywhere}
+.confirmation{position:relative;background:#e9f2ce;border:1px solid #d0dfa6;padding:20px;overflow:hidden}
+.confirmation b{display:block;font-family:'DM Serif Display',Georgia,serif;font-size:29px;font-weight:400;line-height:1.1}
+.confirmation p{color:#596445;font-size:12px}
+.ticket-header,.ticket-bottom{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:9px;font-weight:700;letter-spacing:1px}
+.ticket-header{border-bottom:1px dashed #a5b585;padding-bottom:12px;margin-bottom:18px}
+.ticket-event{font-size:14px;font-weight:700;padding:10px 0 15px}
+.ticket-event small{display:block;margin-top:4px;color:#647050;font-size:11px;letter-spacing:0;font-weight:400}
+.ticket-bottom{border-top:1px dashed #a5b585;padding-top:14px}
+.ticket-bars{width:65px;height:24px;background:repeating-linear-gradient(90deg,#414b36 0 2px,transparent 2px 4px,#414b36 4px 5px,transparent 5px 7px)}
+.category-strip{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px}
+.category-item{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:#f8f7f1;font-size:11px}
+.category-item strong,.hall3d-seatbar-info strong,.hall3d-tip strong{text-transform:capitalize}
+.category-item span{color:#77756d}
+.category-item i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
+.row-category{width:95px;flex:none;font-size:10px;color:#77756d}
+@media(max-width:600px){.row-category{width:65px;font-size:9px}.seat-row{gap:6px}}
+@media(max-width:600px){.hall3d-tools{right:8px;top:8px;gap:6px}.hall3d-quality,.hall3d-full{font-size:10px;padding:6px 8px}.hall3d-hint{top:54px;left:8px}.hall3d-seatbar-info strong{font-size:18px}.event-art-title{font-size:40px}}

@@ -67,7 +67,9 @@ export function bookingsRouter(deps: {
     );
     if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
     if (!result.replayed && result.status === 201 && deps.redis.status === 'ready') {
-      void publishSeatChange(deps.redis, body.eventId).catch((err: unknown) => req.log.warn({ err }, 'seat update could not be published'));
+      void publishSeatChange(deps.redis, body.eventId).catch((err: unknown) =>
+        req.log.warn({ err }, 'seat update could not be published'),
+      );
     }
     // The booking has committed. Failure to enqueue does not undo it; the
     // sweeper and lazy expiry recover if Redis or this process goes down.
@@ -114,7 +116,9 @@ export function bookingsRouter(deps: {
       }
     }
     if (deps.redis.status === 'ready') {
-      void publishSeatChange(deps.redis, booking.eventId).catch((err: unknown) => req.log.warn({ err }, 'seat update could not be published'));
+      void publishSeatChange(deps.redis, booking.eventId).catch((err: unknown) =>
+        req.log.warn({ err }, 'seat update could not be published'),
+      );
     }
     res.json(booking);
   });

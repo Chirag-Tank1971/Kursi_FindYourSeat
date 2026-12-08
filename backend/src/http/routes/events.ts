@@ -45,10 +45,11 @@ export function eventsRouter(deps: { db: Pool }): Router {
       row: string;
       number: number;
       pricePaise: number;
+      category: string;
       state: SeatState;
     }>(
       `SELECT s.id, s.section, s.row_label AS row, s.seat_number AS number,
-              s.price_paise AS "pricePaise",
+              s.price_paise AS "pricePaise", s.category,
               CASE
                 WHEN b.status = 'CONFIRMED' THEN 'sold'
                 WHEN b.status IN ('HELD', 'PAYMENT_PENDING') AND b.expires_at > now() THEN 'held'

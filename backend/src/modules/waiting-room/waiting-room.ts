@@ -35,9 +35,11 @@ const admitScript = `
   local t = redis.call('TIME'); local now = t[1]*1000 + math.floor(t[2]/1000)
   redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now)
   local admitted = 0
-  while admitted < tonumber(ARGV[1]) and redis.call('ZCARD', KEYS[3]) < tonumber(ARGV[2]) do
+  local scanned = 0
+  while scanned < 500 and admitted < tonumber(ARGV[1]) and redis.call('ZCARD', KEYS[3]) < tonumber(ARGV[2]) do
     local first = redis.call('ZRANGE', KEYS[1], 0, 0)[1]
     if not first then break end
+    scanned = scanned + 1
     local seen = redis.call('ZSCORE', KEYS[2], first)
     redis.call('ZREM', KEYS[1], first); redis.call('ZREM', KEYS[2], first)
     if seen and tonumber(seen) > now - 30000 then

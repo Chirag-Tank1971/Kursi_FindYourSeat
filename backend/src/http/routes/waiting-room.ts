@@ -19,6 +19,15 @@ export function waitingRoomRouter(deps: { db: Pool; redis: Redis; config: Config
     return id;
   }
   router.post('/events/:id/waiting-room/join', requireAuth(deps.config), async (req, res) => {
+    if (!deps.config.ENABLE_WAITING_ROOM_WORKER) {
+      throw new AppError(
+        503,
+        'WAITING_ROOM_UNAVAILABLE',
+        'The waiting room is temporarily unavailable',
+        undefined,
+        true,
+      );
+    }
     const eventId = await eventIdFor(req.params);
     await joinWaitingRoom(deps.redis, eventId, currentUser(req).id);
     res.json(

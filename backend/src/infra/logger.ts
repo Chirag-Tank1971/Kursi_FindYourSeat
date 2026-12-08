@@ -9,6 +9,6 @@ export function createLogger(config: Pick<Config, 'LOG_LEVEL' | 'NODE_ENV'>): Lo
     level: config.LOG_LEVEL,
     base: { service: 'kursi-api' },
     // Never log secrets, even by accident.
-    redact: ['req.headers.authorization', 'req.headers.cookie'],
+    redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-admission-token"]'],
   });
 }

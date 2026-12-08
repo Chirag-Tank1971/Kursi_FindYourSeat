@@ -39,8 +39,12 @@ export async function seed(db: Pool): Promise<{ eventId: string; seatCount: numb
 
     // One set-based INSERT instead of 500 round trips. Row labels are 'A'..'J'.
     await client.query(
-      `INSERT INTO seats (event_id, section, row_label, seat_number, price_paise)
-       SELECT $1, s.section, chr(64 + r), n, s.price_paise
+      `INSERT INTO seats (event_id, section, row_label, seat_number, price_paise, category)
+       SELECT $1, s.section, chr(64 + r), n, s.price_paise,
+         CASE WHEN s.section IN ('D', 'E') THEN 'classic'
+              WHEN r >= 9 THEN 'recliner'
+              WHEN r >= 5 THEN 'premium'
+              ELSE 'prime' END
        FROM unnest($2::text[], $3::int[]) AS s(section, price_paise)
        CROSS JOIN generate_series(1, $4::int) AS r
        CROSS JOIN generate_series(1, $5::int) AS n

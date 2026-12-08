@@ -97,10 +97,7 @@ export function createApp(deps: AppDeps): Express {
     );
   }
   // Opt-in only: dev login has no password check (DECISIONS.md D36).
-  if (deps.config.ENABLE_DEV_LOGIN) {
-    if (deps.config.NODE_ENV === 'production') {
-      deps.logger.warn('ENABLE_DEV_LOGIN is on in production: anyone can log in as any user');
-    }
+  if (deps.config.ENABLE_DEV_LOGIN || deps.config.ENABLE_DEMO_MODE) {
     app.use(authRouter(deps));
   }
   app.use(eventsRouter(deps));
