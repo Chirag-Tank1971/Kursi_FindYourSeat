@@ -25,6 +25,10 @@ npm run dev
 
 Open http://localhost:3001. The frontend proxies `/api` to `http://127.0.0.1:3000` by default; set `BACKEND_URL` in `frontend/.env.local` before starting Next.js if your API is elsewhere.
 
+To search for cinemas in Indian cities, enable Google Places API (New), configure a server-restricted `GOOGLE_PLACES_API_KEY` in `backend/.env`, and run `pnpm db:migrate`. Google Places charges may apply. After choosing a movie, users select a demo language and format, enter a state and city, and choose a date, cinema and simulated showtime. Searching does not require login; creating the demo screening does. Each movie, cinema, date, time, language and format has its own demo seat inventory. The selected business name comes from Google Places; the booking uses a fictional Kursi demo hall and simulated payments. The app stores only the Google place ID, not Google-provided names or addresses. Language, format and showtimes are examples, not actual cinema listings.
+
+The optional location button asks the browser for permission, then sends coordinates to the backend and Google Places to search within 20 km. Coordinates are not stored by Kursi. Browsers require HTTPS (or localhost) for location access. State and city suggestions cover major destinations and allow manual entry.
+
 To import movie metadata for separate fictional screenings, set `TMDB_READ_ACCESS_TOKEN` in `backend/.env`, run `pnpm db:migrate` and then `pnpm movies:import` in the backend directory. The import selects up to four popular Hindi-language Indian and four English-language US movies with an Indian theatrical release in the last 120 days. These filters approximate Bollywood and Hollywood, and results depend on TMDB's coverage. Run the import again to add newer titles; older screenings, existing bookings and seats are preserved. Screening dates and payments are simulated. The token stays on the backend.
 
 To try live updates, open the event in two separate browser sessions and hold a seat in one. The other session should show it as unavailable. If the stream disconnects, the seat map continues to refresh periodically.

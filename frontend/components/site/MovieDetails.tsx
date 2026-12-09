@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 type Details = { overview: string | null; runtime: number | null; language: string | null; rating: number | null; voteCount: number; genres: string[]; cast: { name: string; character?: string | null }[]; directors: string[]; originalTitle?: string | null; tagline?: string | null; releaseDate?: string | null; status?: string | null; backdropPath?: string | null; posterPath?: string | null; budget?: number | null; revenue?: number | null; countries?: string[]; companies?: string[]; spokenLanguages?: string[] };
 const image = (path?: string | null, size = 'w780') => path && /^\/[a-zA-Z0-9_.-]+$/.test(path) ? `https://image.tmdb.org/t/p/${size}${path}` : null;
 
-export function MovieDetails({ id, title, poster, showtime, onChoose, onBack }: { id?: number | null; title: string; poster?: string | null; showtime?: string; onChoose?: () => void; onBack: () => void }) {
+export function MovieDetails({ id, title, poster, showtime, onChoose, onBack, bookingError, googleAttribution }: { id?: number | null; title: string; poster?: string | null; showtime?: string; onChoose?: () => void; onBack: () => void; bookingError?: string; googleAttribution?: boolean }) {
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -29,8 +29,9 @@ export function MovieDetails({ id, title, poster, showtime, onChoose, onBack }: 
         <div><span className="movie-dialog-kicker">{showtime ? 'Demo screening' : 'Coming soon'}</span><h1 id="film-title">{title}</h1>
           {details?.tagline && <p className="film-tagline">{details.tagline}</p>}
           {details && <div className="movie-facts">{details.genres.map(genre => <span key={genre}>{genre}</span>)}{details.runtime ? <span>{Math.floor(details.runtime / 60)}h {details.runtime % 60}m</span> : null}{details.language && <span>{details.language.toUpperCase()}</span>}{details.rating != null && <span>★ {details.rating.toFixed(1)} / 10 · TMDB</span>}</div>}
-          {showtime && <div className="movie-screening"><strong>Demo screening</strong><span>{showtime}</span><small>Showtimes and payments are simulated.</small></div>}
+          {showtime && <div className="movie-screening"><strong>Demo screening</strong><span>{showtime}</span>{googleAttribution && <small translate="no">Google Maps</small>}<small>Showtimes and payments are simulated.</small></div>}
           {onChoose ? <button className="btn btn-brass" onClick={onChoose}>Book your seat</button> : <p>Bookings are not available yet.</p>}
+          {bookingError && <p role="alert">{bookingError}</p>}
         </div>
       </div>
     </div>

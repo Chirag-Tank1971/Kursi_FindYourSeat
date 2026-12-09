@@ -592,3 +592,50 @@ img{max-width:100%}
 .film-poster{width:100%;aspect-ratio:2/3;object-fit:cover}.film-hero h1{font:800 clamp(40px,6vw,76px)/.95 var(--display);text-transform:uppercase;margin:12px 0 18px}.film-tagline{color:var(--smoke);font-style:italic}
 .film-body{display:grid;grid-template-columns:minmax(0,2fr) minmax(200px,1fr);gap:32px 70px;padding-top:48px}.film-body h2{font:800 28px/1 var(--display);text-transform:uppercase;margin:28px 0 16px}.film-body p{color:var(--smoke);line-height:1.7}.film-info{border-left:1px solid var(--line);padding-left:30px}.film-info dt{font-size:12px;color:var(--smoke);margin-top:16px}.film-info dd{margin:5px 0;color:var(--beam)}.film-body .movie-dialog-credit{grid-column:1/-1}
 @media(max-width:650px){.film-hero-content{grid-template-columns:1fr}.film-poster{width:min(180px,60%)}.film-body{grid-template-columns:1fr}.film-info{border-left:0;border-top:1px solid var(--line);padding:0}}
+
+.cinema-finder{padding:clamp(20px,3vw,32px);margin-bottom:64px;border:1px solid var(--line);background:var(--house-2)}
+.cinema-finder h2{font:800 32px/1 var(--display);text-transform:uppercase;margin:0 0 10px}.cinema-finder p{color:var(--smoke);line-height:1.5}
+.cinema-search-form{max-width:650px}.cinema-search-form label{display:block;font-size:13px;margin:18px 0 8px}.cinema-search-form div{display:flex;gap:10px}.cinema-search-form input{flex:1;min-width:0;background:var(--house);border:1px solid var(--line-2);color:var(--beam);padding:12px;font:inherit}
+.cinema-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:20px}.cinema-results button{display:grid;text-align:left;gap:6px;padding:16px;background:var(--house);color:var(--beam);border:1px solid var(--line);cursor:pointer}.cinema-results button[aria-pressed=true]{border-color:var(--brass)}.cinema-results button span{color:var(--smoke);font-size:13px}.maps-credit{grid-column:1/-1;font:400 14px/1.3 Arial,sans-serif;color:#eee;white-space:nowrap}.cinema-selected{color:var(--brass-2)!important}
+@media(max-width:600px){.cinema-results{grid-template-columns:1fr}.cinema-search-form div{flex-wrap:wrap}.cinema-search-form input{min-width:100%}}
+
+.booking-flow{max-width:1100px;margin:0 auto;padding:40px var(--pad) 100px}.booking-flow h1{font:800 clamp(38px,6vw,68px)/1 var(--display);text-transform:uppercase;margin:18px 0}.booking-flow>p{color:var(--smoke);line-height:1.6}.booking-flow fieldset{border:0;padding:0;margin:30px 0}.booking-flow legend{font-weight:700;margin-bottom:12px}.flow-options,.flow-dates{display:flex;flex-wrap:wrap;gap:10px}.flow-options button,.flow-dates button{border:1px solid var(--line-2);background:var(--house-2);color:var(--beam);padding:13px 20px;cursor:pointer}.flow-options button[aria-pressed=true],.flow-dates button[aria-pressed=true]{border-color:var(--brass);color:var(--brass);background:#38291f}.flow-options button:disabled{opacity:.4;cursor:not-allowed}.flow-location{display:grid;gap:18px;max-width:500px;margin-top:30px}.flow-location label{display:grid;gap:8px}.flow-location input{padding:14px;background:var(--house-2);color:var(--beam);border:1px solid var(--line-2);font:inherit}.flow-dates{margin:30px 0}.flow-dates button{display:grid;gap:6px;min-width:90px}.flow-dates span{font-size:12px;color:var(--smoke)}.flow-cinemas{display:grid;gap:12px}.flow-cinemas article{border:1px solid var(--line);padding:22px;background:var(--house-2)}.flow-cinemas h2{font-size:18px;margin:0}.flow-cinemas p{color:var(--smoke);font-size:14px}.flow-cinemas .maps-credit{margin-top:8px}
+
+.location-combobox{position:relative;min-width:0}.location-combobox>label{display:block;margin-bottom:8px}.location-input-wrap{position:relative}.flow-location .location-input-wrap input{width:100%;padding-right:46px}.location-chevron{position:absolute;right:16px;top:50%;transform:translateY(-55%);color:var(--brass);font-size:23px;pointer-events:none}.location-options{position:absolute;top:100%;left:0;right:0;z-index:20;max-height:220px;overflow-y:auto;list-style:none;margin:6px 0 0;padding:6px;background:#281e1b;border:1px solid rgba(210,163,92,.38);box-shadow:0 16px 35px rgba(0,0,0,.45);scrollbar-color:var(--brass) #281e1b}.location-options li{padding:11px 13px;color:var(--beam);font-size:14px;cursor:pointer}.location-options li:hover,.location-options li[aria-selected=true]{background:#493329;color:var(--brass-2)}
+.booking-signin-notice{max-width:1100px;margin:24px auto 0;padding:14px 20px;border:1px solid rgba(210,163,92,.35);color:var(--brass-2);background:var(--house-2)}
+
+/* Booking workspace: give the auditorium priority over the receipt. */
+.page-booking .booking-page{max-width:1920px;padding:24px clamp(16px,2.5vw,48px) 72px}
+.page-booking .booking-header{margin:20px 0 28px;align-items:center}
+.page-booking .booking-header h1{font-size:clamp(36px,4vw,64px);line-height:1.05}
+.page-booking .booking-layout{grid-template-columns:minmax(0,1fr) 300px;gap:24px}
+.page-booking .seat-panel{padding:0;border:0;background:transparent}
+.page-booking .panel-heading{align-items:center;gap:16px;padding:0 0 16px}
+.page-booking .panel-heading h2{font-size:32px;margin-bottom:8px}
+.page-booking .panel-heading p{font-size:14px;max-width:60ch}
+.page-booking .category-strip{margin:0;gap:8px;padding:16px 0;border-top:1px solid var(--line)}
+.page-booking .category-item{flex-wrap:wrap;gap:4px 10px;padding:6px 10px;font-size:12px;background:var(--house-2)}
+.page-booking .hall3d:not(.is-full):not(:fullscreen){height:clamp(680px,82vh,1000px);margin-top:0;border:1px solid var(--line-2)}
+.page-booking .summary{padding:22px;top:92px;border-top:2px solid var(--brass)}
+.page-booking .summary h2{font-size:32px;margin-bottom:20px}
+.page-booking .summary-event{align-items:flex-start;gap:12px}
+.page-booking .summary-event strong{line-height:1.4}
+.page-booking .summary-event p,.page-booking .summary-event span{font-size:12px;line-height:1.5}
+.page-booking .no-selection{padding:18px 0;font-size:13px}
+.page-booking .fine-print{font-size:12px;text-align:left}
+.page-booking .summary .btn{min-height:48px}
+@media(max-width:1100px){
+  .page-booking .booking-layout{grid-template-columns:minmax(0,1fr)}
+  .page-booking .summary{position:static;width:100%}
+  .page-booking .hall3d:not(.is-full):not(:fullscreen){height:clamp(640px,80vh,900px)}
+}
+@media(max-width:600px){
+  .page-booking .booking-page{padding:24px 16px 48px}
+  .page-booking .booking-header{margin:16px 0 24px}
+  .page-booking .panel-heading{gap:16px}
+  .page-booking .seat-controls{width:100%;flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:center}
+  .page-booking .category-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page-booking .category-item{align-content:start;padding:8px;font-size:11px}
+  .page-booking .hall3d:not(.is-full):not(:fullscreen){height:760px;height:max(680px,88svh);min-height:0}
+  .page-booking .summary{padding:20px}
+}

@@ -16,7 +16,7 @@ export function eventsRouter(deps: { db: Pool }): Router {
               status, high_demand AS "highDemand", max_seats_per_booking AS "maxSeatsPerBooking",
               tmdb_movie_id AS "tmdbMovieId", movie_poster_path AS "moviePosterPath",
               movie_overview AS "movieOverview", movie_release_date AS "movieReleaseDate"
-       FROM events WHERE status <> 'draft' ORDER BY starts_at`,
+       FROM events WHERE status <> 'draft' AND demo_source_event_id IS NULL ORDER BY starts_at`,
     );
     res.json({ events: rows });
   });
@@ -25,7 +25,8 @@ export function eventsRouter(deps: { db: Pool }): Router {
     const { id } = eventParams.parse(req.params);
     const { rows } = await deps.db.query(
       `SELECT id, name, venue, starts_at AS "startsAt", sale_opens_at AS "saleOpensAt",
-              status, high_demand AS "highDemand", max_seats_per_booking AS "maxSeatsPerBooking"
+              status, high_demand AS "highDemand", max_seats_per_booking AS "maxSeatsPerBooking",
+              movie_poster_path AS "moviePosterPath", movie_overview AS "movieOverview", movie_release_date AS "movieReleaseDate"
        FROM events WHERE id = $1 AND status <> 'draft'`,
       [id],
     );

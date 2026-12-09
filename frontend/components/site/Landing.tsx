@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { MovieDetails } from './MovieDetails';
+import { BookingFlow, type DemoChoice } from './BookingFlow';
+import { clearBrowserSteps, useBrowserStep } from './useBrowserStep';
 
 export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
 export type Availability = { free: number; total: number };
@@ -62,17 +64,22 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
   loading: boolean;
   error: string;
   onRetry: () => void;
-  onChoose: (show: ShowSummary) => void;
+  onChoose: (show: ShowSummary, choice: DemoChoice) => Promise<void>;
 }) {
   const lobby = useHouseLights();
   const list = useBeamPass();
   const next = shows[0];
   const nextSeats = next ? availability[next.id] : undefined;
   const [movieSection, setMovieSection] = useState<'showing' | 'upcoming'>('showing');
+  const [bookingFlow, setBookingFlow] = useState(false);
+  const [bookingError, setBookingError] = useState('');
   const [selectedMovie, setSelectedMovie] = useState<{ id?: number | null; title: string; poster?: string | null; show?: ShowSummary; release?: string } | null>(null);
   const [upcoming, setUpcoming] = useState<{ id: number; title: string; poster_path: string | null; release_date: string }[]>([]);
   const [upcomingState, setUpcomingState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [upcomingRetry, setUpcomingRetry] = useState(0);
+  useBrowserStep('movie', selectedMovie ? `${selectedMovie.show?.id ?? selectedMovie.id}:${bookingFlow}` : 'list', { selectedMovie, bookingFlow }, value => {
+    setSelectedMovie(value.selectedMovie); setBookingFlow(value.bookingFlow); setBookingError('');
+  });
   useEffect(() => {
     const controller = new AbortController();
     setUpcomingState('loading');
@@ -83,9 +90,10 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
     return () => controller.abort();
   }, [upcomingRetry]);
 
+  if (selectedMovie && bookingFlow) return <BookingFlow title={selectedMovie.title} onBack={() => setBookingFlow(false)} error={bookingError} onChoose={async choice => { setBookingError(''); try { await onChoose(selectedMovie.show!, choice); } catch (err: unknown) { setBookingError(err instanceof Error ? err.message : 'Could not prepare the demo screening. Please try again.'); } }} />;
   if (selectedMovie) return <MovieDetails id={selectedMovie.id} title={selectedMovie.title} poster={selectedMovie.poster}
-    showtime={selectedMovie.show ? `${selectedMovie.show.venue} · ${day(selectedMovie.show.startsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : undefined}
-    onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => onChoose(selectedMovie.show!) : undefined}
+    showtime={selectedMovie.show ? 'Choose a demo cinema and showtime' : undefined}
+    onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => { clearBrowserSteps('screening'); setBookingFlow(true); window.scrollTo({ top: 0 }); } : undefined}
     onBack={() => { setSelectedMovie(null); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); }} />;
 
   return (

@@ -7,6 +7,8 @@ import { AccountPage, type AccountMode, type AccountValues } from '../components
 import { Dashboard } from '../components/site/Dashboard';
 import { type Availability, Landing } from '../components/site/Landing';
 import { Ticket } from '../components/site/Ticket';
+import type { DemoChoice } from '../components/site/BookingFlow';
+import { clearBrowserSteps, useBrowserStep } from '../components/site/useBrowserStep';
 
 // Three.js needs the browser (WebGL), and it is the heaviest part of the app:
 // load it only on the booking page and never during the server render.
@@ -70,6 +72,7 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export default function Home() {
   const [page, setPage] = useState<'home' | 'login' | 'signup' | 'dashboard'>('home');
+  const [pendingScreening, setPendingScreening] = useState<{ item: Event; choice: DemoChoice } | null>(null);
   const [justConfirmed, setJustConfirmed] = useState(false);
   // A seat number clicked on the ticket or the held list: the hall opens that seat.
   const [hallSeat, setHallSeat] = useState<{ id: string; at: number } | null>(null);
@@ -107,6 +110,9 @@ export default function Home() {
   const currentEventId = useRef('');
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  useBrowserStep('page', `${page}:${event?.id ?? ''}`, { page, event }, value => {
+    setPage(value.page); setEvent(value.event); setError(''); setSeatNotice('');
+  });
 
   const loadEvents = useCallback(async () => {
     try { const data = await api<{ events: Event[] }>('/events'); setEvents(data.events); setError(''); }
@@ -132,10 +138,8 @@ export default function Home() {
     if (!saved) return;
     try {
       const reference = JSON.parse(saved) as { id: string; eventId: string };
-      const selectedEvent = events.find((item) => item.id === reference.eventId);
-      if (!selectedEvent) return;
-      void api<Booking>(`/bookings/${reference.id}`, { headers: { authorization: `Bearer ${token}` } })
-        .then((value) => { if (['HELD', 'PAYMENT_PENDING', 'CONFIRMED'].includes(value.status)) { setRemaining(Math.max(0, Math.ceil((Date.parse(value.expiresAt) - Date.now()) / 1000))); setEvent(selectedEvent); setBooking(value); } else sessionStorage.removeItem('kursi-booking'); })
+      void Promise.all([api<Booking>(`/bookings/${reference.id}`, { headers: { authorization: `Bearer ${token}` } }), events.find((item) => item.id === reference.eventId) ?? api<Event>(`/events/${reference.eventId}`)])
+        .then(([value, selectedEvent]) => { if (['HELD', 'PAYMENT_PENDING', 'CONFIRMED'].includes(value.status)) { setRemaining(Math.max(0, Math.ceil((Date.parse(value.expiresAt) - Date.now()) / 1000))); setEvent(selectedEvent); setBooking(value); } else sessionStorage.removeItem('kursi-booking'); })
         .catch(() => setError('Could not restore your booking. Refresh the page to try again.'));
     } catch { sessionStorage.removeItem('kursi-booking'); }
   }, [token, events]);
@@ -200,11 +204,15 @@ export default function Home() {
     sessionStorage.removeItem('kursi-session');
     localStorage.setItem('kursi-session', JSON.stringify({ token: data.token, name: data.user.name }));
     setToken(data.token); setDisplayName(data.user.name); setError(''); setPage('home'); restored.current = false;
+    if (pendingScreening) {
+      try { await prepareScreening(pendingScreening.item, pendingScreening.choice, data.token); }
+      catch { setError('Signed in, but the demo screening could not be opened. Please choose a time again.'); }
+      finally { setPendingScreening(null); }
+    }
     window.scrollTo({ top: 0 });
   };
   const resumeBooking = (item: { id: string; eventId: string }) => run(async () => {
-    const selectedEvent = events.find(event => event.id === item.eventId);
-    if (!selectedEvent) throw new Error('This event is no longer available.');
+    const selectedEvent = events.find(event => event.id === item.eventId) ?? await api<Event>(`/events/${item.eventId}`);
     const current = await api<Booking>(`/bookings/${item.id}`, { headers: { authorization: `Bearer ${token}` } });
     sessionStorage.setItem('kursi-booking', JSON.stringify({ id: current.id, eventId: current.eventId }));
     setEvent(selectedEvent); setBooking(current); setOrder(null); setPage('home');
@@ -220,6 +228,10 @@ export default function Home() {
     return () => { current = false; };
   }, [page, token]);
   const chooseEvent = (item: Event) => { setJustConfirmed(false); setEvent(item); setSeats([]); setSelected([]); setSeatNotice(''); setWaiting(null); setBooking(null); setOrder(null); setError(''); holdKey.current = ''; paymentKey.current = ''; checkoutKey.current = ''; };
+  const prepareScreening = async (item: Event, choice: DemoChoice, accessToken: string) => {
+    const screening = await api<{ eventId: string }>('/cinemas/demo-screening', { method: 'POST', headers: { authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ eventId: item.id, placeId: choice.cinema.id, city: choice.cinema.city, language: choice.language, format: choice.format, showtime: choice.showtime }) });
+    const selected = await api<Event>(`/events/${screening.eventId}`); chooseEvent(selected); window.scrollTo({ top: 0 });
+  };
   const join = () => run(async () => { if (!event) return; setWaiting(await api<Waiting>(`/events/${event.id}/waiting-room/join`, { method: 'POST', headers: auth })); });
   const hold = () => run(async () => {
     if (!event || !chosen.length) return;
@@ -269,25 +281,37 @@ export default function Home() {
   };
   const toggle = (seat: Seat) => { if (seat.state !== 'available' || booking) return; setSelected((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : current.length < (event?.maxSeatsPerBooking || 6) ? [...current, seat.id] : current); holdKey.current = ''; };
   const activeBooking = !!booking && ['HELD', 'PAYMENT_PENDING'].includes(booking.status) && remaining > 0;
-  const leaveEvent = () => { if (activeBooking) return; sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
+  const leaveEvent = () => { if (activeBooking) return; clearBrowserSteps('movie', 'screening'); sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
 
   const step = booking?.status === 'CONFIRMED' ? 3 : booking ? 2 : 1;
-  const showList = () => { leaveEvent(); setPage('home'); setError(''); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); };
+  const showList = () => { leaveEvent(); setPendingScreening(null); setPage('home'); setError(''); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); };
   return <main className={`shell page-${event && page === 'home' ? 'booking' : page}`}>
     <header className="topbar">
       <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); window.scrollTo({ top: 0 }); }} disabled={activeBooking} aria-label="Kursi home"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></button>
       <nav className="top-actions" aria-label="Account">
         <button className="nav-link" disabled={activeBooking} onClick={showList}>Shows</button>
-        {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
+        {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { clearBrowserSteps('movie', 'screening'); localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
           : <><button className="nav-link" aria-current={page === 'login' ? 'page' : undefined} onClick={() => { setPage('login'); setError(''); }}>Log in</button><button className="btn btn-outline nav-signup" onClick={() => { setPage('signup'); setError(''); }}>Create account</button></>}
       </nav>
     </header>
     {page === 'login' || page === 'signup' ? (
-      <AccountPage mode={page} onModeChange={(mode) => setPage(mode)} onSubmit={accountSubmit} onBack={showList} />
+      <>{pendingScreening && <p className="booking-signin-notice" role="status">Log in or create an account to continue to your selected seats.</p>}<AccountPage mode={page} onModeChange={(mode) => setPage(mode)} onSubmit={accountSubmit} onBack={showList} /></>
     ) : page === 'dashboard' ? (
       <Dashboard name={displayName} bookings={history} loading={historyLoading} error={error} busy={busy} onOpen={resumeBooking} onFindShow={showList} />
     ) : !event ? (
-      <Landing shows={events} availability={availability} loading={loading} error={error} onRetry={() => { setLoading(true); void loadEvents(); }} onChoose={(item) => { chooseEvent(item as Event); window.scrollTo({ top: 0 }); }} />
+      <Landing shows={events} availability={availability} loading={loading} error={error} onRetry={() => { setLoading(true); void loadEvents(); }} onChoose={async (item, choice) => {
+        if (!token) { setPendingScreening({ item: item as Event, choice }); setPage('login'); window.scrollTo({ top: 0 }); return; }
+        try {
+          await prepareScreening(item as Event, choice, token);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session');
+            setToken(''); setDisplayName(''); restored.current = false;
+            setPendingScreening({ item: item as Event, choice }); setPage('login'); window.scrollTo({ top: 0 }); return;
+          }
+          throw err;
+        }
+      }} />
     ) : (
       <section className="booking-page" aria-labelledby="booking-title">
         <button className="back" onClick={leaveEvent} disabled={activeBooking}>Back to shows</button>

@@ -8,6 +8,7 @@ import type { Logger } from '../infra/logger';
 import { BookingService } from '../modules/bookings/booking.service';
 import { getHoldStrategy } from '../modules/bookings/hold-strategies';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
+import { requireAuth } from './middleware/auth';
 import { authRouter } from './routes/auth';
 import { bookingsRouter } from './routes/bookings';
 import { eventsRouter } from './routes/events';
@@ -24,6 +25,7 @@ import { waitingRoomRouter } from './routes/waiting-room';
 import { seatStreamRouter } from './routes/seat-stream';
 import { upcomingRouter } from './routes/upcoming';
 import { movieDetailsRouter } from './routes/movie-details';
+import { cinemasRouter } from './routes/cinemas';
 
 export interface AppDeps {
   db: Pool;
@@ -103,6 +105,10 @@ export function createApp(deps: AppDeps): Express {
   app.use(eventsRouter(deps));
   app.use(upcomingRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
   app.use(movieDetailsRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
+  // Place searches can incur provider charges; always limit requests per IP.
+  app.use('/cinemas', rateLimit(deps.redis, 'cinema-search', 10, (req) => req.ip ?? 'unknown'));
+  app.use('/cinemas/demo-screening', requireAuth(deps.config));
+  app.use(cinemasRouter(deps.config.GOOGLE_PLACES_API_KEY, deps.db));
   app.use(seatStreamRouter(deps));
   app.use(waitingRoomRouter(deps));
   if (

@@ -22,6 +22,9 @@ export async function openHall(page: Page, live?: { heldId?: string }, confirmed
   }, confirmed ?? null);
   await page.route('https://fonts.googleapis.com/**', route => route.abort());
   await page.route('**/api/events', route => route.fulfill({ json: { events: [event] } }));
+  await page.route('**/api/cinemas?*', route => route.fulfill({ json: { cinemas: [{ id: 'place_a', name: 'Demo Cinema', address: 'Mumbai, India' }] } }));
+  await page.route('**/api/cinemas/demo-screening', route => route.fulfill({ json: { eventId: 'fixture' } }));
+  await page.route('**/api/events/fixture', route => route.fulfill({ json: event }));
   await page.route('**/api/events/fixture/seats', route => route.fulfill({ json: {
     seats: seats.map(s => s.id === live?.heldId || confirmed?.includes(s.id) ? { ...s, state: confirmed?.includes(s.id) ? 'sold' : 'held' } : s),
   } }));
@@ -39,6 +42,12 @@ export async function openHall(page: Page, live?: { heldId?: string }, confirmed
   if (!confirmed) {
     await page.getByRole('button', { name: 'View details for Kursi Launch Night' }).click();
     await page.getByRole('button', { name: 'Book your seat' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('State').fill('Maharashtra');
+    await page.getByLabel('City', { exact: true }).fill('Mumbai');
+    await page.getByRole('button', { name: 'Find cinemas' }).click();
+    await page.locator('.flow-dates button').nth(1).click();
+    await page.getByRole('button', { name: '18:00' }).first().click();
   }
   const hall = page.locator('.hall3d');
   await hall.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
