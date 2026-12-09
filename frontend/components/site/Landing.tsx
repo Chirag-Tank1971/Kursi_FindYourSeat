@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { MovieDetails } from './MovieDetails';
 
 export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
 export type Availability = { free: number; total: number };
@@ -68,6 +69,7 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
   const next = shows[0];
   const nextSeats = next ? availability[next.id] : undefined;
   const [movieSection, setMovieSection] = useState<'showing' | 'upcoming'>('showing');
+  const [selectedMovie, setSelectedMovie] = useState<{ id?: number | null; title: string; poster?: string | null; show?: ShowSummary; release?: string } | null>(null);
   const [upcoming, setUpcoming] = useState<{ id: number; title: string; poster_path: string | null; release_date: string }[]>([]);
   const [upcomingState, setUpcomingState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [upcomingRetry, setUpcomingRetry] = useState(0);
@@ -80,6 +82,11 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
       .catch(() => { if (!controller.signal.aborted) setUpcomingState('error'); });
     return () => controller.abort();
   }, [upcomingRetry]);
+
+  if (selectedMovie) return <MovieDetails id={selectedMovie.id} title={selectedMovie.title} poster={selectedMovie.poster}
+    showtime={selectedMovie.show ? `${selectedMovie.show.venue} · ${day(selectedMovie.show.startsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : undefined}
+    onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => onChoose(selectedMovie.show!) : undefined}
+    onBack={() => { setSelectedMovie(null); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); }} />;
 
   return (
     <div className="landing">
@@ -130,10 +137,9 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
         ) : (
           <div className="show-list" ref={list}>
             {shows.map((show) => {
-              const seats = availability[show.id];
-              const share = seats && seats.total ? seats.free / seats.total : null;
               return (
                 <article className="show" key={show.id}>
+                  <button className="show-card-link" type="button" aria-label={`View details for ${show.name}`} onClick={() => { setSelectedMovie({ id: show.tmdbMovieId, title: show.name, poster: show.moviePosterPath, show }); window.scrollTo({ top: 0 }); }} />
                   <div className="show-art">
                     {show.tmdbMovieId && show.moviePosterPath && /^\/[a-zA-Z0-9_.-]+$/.test(show.moviePosterPath)
                       ? <img className="show-poster" src={`https://image.tmdb.org/t/p/w500${show.moviePosterPath}`} alt="" loading="lazy" />
@@ -149,15 +155,7 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
                     <p>{show.venue}</p>
                     {show.highDemand && <p className="show-queue">Popular: you&apos;ll join a short queue before choosing seats.</p>}
                   </div>
-                  <div className="show-seats">
-                    {share === null ? <span className="show-seats-label">Checking seats…</span> : (
-                      <>
-                        <span className="seat-meter" aria-hidden="true"><i style={{ width: `${Math.round(share * 100)}%` }} /></span>
-                        <span className="show-seats-label">{seats!.free === 0 ? 'Sold out' : `${seats!.free.toLocaleString('en-IN')} of ${seats!.total.toLocaleString('en-IN')} seats free`}</span>
-                      </>
-                    )}
-                  </div>
-                  <button className="btn btn-brass" onClick={() => onChoose(show)} disabled={show.status !== 'on_sale' && seats?.free === 0} aria-label={`Choose seats for ${show.name}`}>Choose seats</button>
+                  <span className="show-discover">Explore the film <span aria-hidden="true">↗</span></span>
                   </div>
                 </article>
               );
@@ -170,11 +168,12 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
             : upcomingState === 'error' ? <p className="shows-empty">Upcoming movies are temporarily unavailable. <button type="button" className="hall3d-full" onClick={() => setUpcomingRetry(value => value + 1)}>Try again</button></p>
             : upcoming.length === 0 ? <p className="shows-empty">No upcoming movies available right now.</p>
             : <div className="show-list">{upcoming.map(movie => <article className="show" key={movie.id}>
+              <button className="show-card-link" type="button" aria-label={`View details for ${movie.title}`} onClick={() => { setSelectedMovie({ id: movie.id, title: movie.title, poster: movie.poster_path, release: movie.release_date }); window.scrollTo({ top: 0 }); }} />
               <div className="show-art">{movie.poster_path && /^\/[a-zA-Z0-9_.-]+$/.test(movie.poster_path)
                 ? <img className="show-poster" src={`https://image.tmdb.org/t/p/w500${movie.poster_path}`} alt="" loading="lazy" />
                 : <div className="show-art-fallback" aria-hidden="true"><span>kursi</span><b>COMING<br />SOON</b></div>}
                 <span className="show-art-tag">Coming soon</span></div>
-              <div className="show-content"><time className="show-date" dateTime={movie.release_date}>Expected {day(`${movie.release_date}T12:00:00Z`, { day: 'numeric', month: 'short', year: 'numeric' })}</time><div className="show-main"><h3>{movie.title}</h3><p>Bookings not available</p></div></div>
+              <div className="show-content"><time className="show-date" dateTime={movie.release_date}>Expected {day(`${movie.release_date}T12:00:00Z`, { day: 'numeric', month: 'short', year: 'numeric' })}</time><div className="show-main"><h3>{movie.title}</h3><p>Bookings not available</p></div><span className="show-discover">Explore the film <span aria-hidden="true">↗</span></span></div>
             </article>)}</div>}
         </section>
         {(shows.some(show => show.tmdbMovieId) || upcoming.length > 0) && <aside className="movie-credit" aria-label="Movie data credits">

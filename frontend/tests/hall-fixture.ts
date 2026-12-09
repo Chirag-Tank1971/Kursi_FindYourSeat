@@ -36,7 +36,10 @@ export async function openHall(page: Page, live?: { heldId?: string }, confirmed
   }
   await page.goto('/');
   // A restored booking opens its event by itself.
-  if (!confirmed) await page.getByRole('button', { name: /Kursi Launch Night/ }).click();
+  if (!confirmed) {
+    await page.getByRole('button', { name: 'View details for Kursi Launch Night' }).click();
+    await page.getByRole('button', { name: 'Book your seat' }).click();
+  }
   const hall = page.locator('.hall3d');
   await hall.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await expect(hall.locator('canvas')).toBeVisible();

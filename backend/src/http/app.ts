@@ -23,6 +23,7 @@ import { requireAdmission } from '../modules/waiting-room/waiting-room';
 import { waitingRoomRouter } from './routes/waiting-room';
 import { seatStreamRouter } from './routes/seat-stream';
 import { upcomingRouter } from './routes/upcoming';
+import { movieDetailsRouter } from './routes/movie-details';
 
 export interface AppDeps {
   db: Pool;
@@ -101,6 +102,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(authRouter(deps));
   app.use(eventsRouter(deps));
   app.use(upcomingRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
+  app.use(movieDetailsRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
   app.use(seatStreamRouter(deps));
   app.use(waitingRoomRouter(deps));
   if (

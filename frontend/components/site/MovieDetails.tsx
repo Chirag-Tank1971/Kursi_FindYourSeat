@@ -1,0 +1,57 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+type Details = { overview: string | null; runtime: number | null; language: string | null; rating: number | null; voteCount: number; genres: string[]; cast: { name: string; character?: string | null }[]; directors: string[]; originalTitle?: string | null; tagline?: string | null; releaseDate?: string | null; status?: string | null; backdropPath?: string | null; posterPath?: string | null; budget?: number | null; revenue?: number | null; countries?: string[]; companies?: string[]; spokenLanguages?: string[] };
+const image = (path?: string | null, size = 'w780') => path && /^\/[a-zA-Z0-9_.-]+$/.test(path) ? `https://image.tmdb.org/t/p/${size}${path}` : null;
+
+export function MovieDetails({ id, title, poster, showtime, onChoose, onBack }: { id?: number | null; title: string; poster?: string | null; showtime?: string; onChoose?: () => void; onBack: () => void }) {
+  const [details, setDetails] = useState<Details | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    setDetails(null); setError(false);
+    fetch(`/api/movies/${id}/details`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('unavailable'); return response.json(); })
+      .then((data: Details) => setDetails(data))
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [id]);
+  const background = image(details?.backdropPath, 'w1280');
+  const cover = image(details?.posterPath || poster, 'w500');
+  return <section className="film-page" aria-labelledby="film-title">
+    <button className="back film-back" onClick={onBack}>← Back to movies</button>
+    <div className="film-hero">
+      {background && <img className="film-backdrop" src={background} alt="" />}
+      <div className="film-hero-content">
+        {cover && <img className="film-poster" src={cover} alt="" />}
+        <div><span className="movie-dialog-kicker">{showtime ? 'Demo screening' : 'Coming soon'}</span><h1 id="film-title">{title}</h1>
+          {details?.tagline && <p className="film-tagline">{details.tagline}</p>}
+          {details && <div className="movie-facts">{details.genres.map(genre => <span key={genre}>{genre}</span>)}{details.runtime ? <span>{Math.floor(details.runtime / 60)}h {details.runtime % 60}m</span> : null}{details.language && <span>{details.language.toUpperCase()}</span>}{details.rating != null && <span>★ {details.rating.toFixed(1)} / 10 · TMDB</span>}</div>}
+          {showtime && <div className="movie-screening"><strong>Demo screening</strong><span>{showtime}</span><small>Showtimes and payments are simulated.</small></div>}
+          {onChoose ? <button className="btn btn-brass" onClick={onChoose}>Book your seat</button> : <p>Bookings are not available yet.</p>}
+        </div>
+      </div>
+    </div>
+    <div className="film-body">
+      {!id ? <p>Movie information is not available for this screening.</p> : error ? <p>Movie details are temporarily unavailable. You can still book available demo screenings.</p> : !details ? <p>Loading movie details…</p> : <>
+        <div className="film-copy"><h2>Synopsis</h2><p>{details.overview || 'Synopsis not available.'}</p>
+          {details.directors.length > 0 && <><h2>Director{details.directors.length > 1 ? 's' : ''}</h2><p>{details.directors.join(', ')}</p></>}
+          {details.cast.length > 0 && <><h2>Cast</h2><ul className="movie-cast">{details.cast.map((person, i) => <li key={`${person.name}-${i}`}><strong>{person.name}</strong>{person.character && <span>{person.character}</span>}</li>)}</ul></>}
+        </div>
+        <aside className="film-info"><h2>Film information</h2><dl>
+          {details.originalTitle && <><dt>Original title</dt><dd>{details.originalTitle}</dd></>}
+          {details.releaseDate && <><dt>Release date</dt><dd>{details.releaseDate}</dd></>}
+          {details.status && <><dt>Status</dt><dd>{details.status}</dd></>}
+          {!!details.countries?.length && <><dt>Production countries</dt><dd>{details.countries.join(', ')}</dd></>}
+          {!!details.spokenLanguages?.length && <><dt>Spoken languages</dt><dd>{details.spokenLanguages.join(', ')}</dd></>}
+          {!!details.companies?.length && <><dt>Production companies</dt><dd>{details.companies.join(', ')}</dd></>}
+          {details.budget != null && <><dt>Budget</dt><dd>${details.budget.toLocaleString('en-US')}</dd></>}
+          {details.revenue != null && <><dt>Revenue</dt><dd>${details.revenue.toLocaleString('en-US')}</dd></>}
+        </dl></aside>
+      </>}
+      <p className="movie-dialog-credit">This product uses the TMDB API but is not endorsed or certified by TMDB. <a href="https://www.themoviedb.org/">Movie information by TMDB</a>.</p>
+    </div>
+  </section>;
+}

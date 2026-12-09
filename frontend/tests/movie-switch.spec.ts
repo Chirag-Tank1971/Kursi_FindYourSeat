@@ -14,6 +14,6 @@ test('switches between current screenings and upcoming movies', async ({ page })
   await expect(page.getByRole('heading', { name: 'Future film' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Kursi Launch Night' })).toBeHidden();
   await switcher.getByRole('button', { name: 'Showing now' }).click();
-  await expect(page.getByRole('button', { name: 'Choose seats for Kursi Launch Night' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View details for Kursi Launch Night' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
