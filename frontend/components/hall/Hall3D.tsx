@@ -1063,46 +1063,68 @@ const lightPicks: THREE.Material['onBeforeCompile'] = shader => {
   `);
 };
 
-function upholsteryMaterial(kind: SeatKind, textures: CinemaTextures | null, fallbackWeave: THREE.Texture) {
+// One uniform per seat model, shared by its upholstery and trim. Only the
+// hovered instance emits light; no duplicate meshes or additional draw calls.
+function seatHighlight(hover: THREE.IUniform<number>, picks = false): THREE.Material['onBeforeCompile'] {
+  return (shader, renderer) => {
+    if (picks) lightPicks(shader, renderer);
+    shader.uniforms.hoveredSeat = hover;
+    shader.vertexShader = `uniform float hoveredSeat;\nvarying float vSeatHover;\n${shader.vertexShader}`
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vSeatHover = float(gl_InstanceID) == hoveredSeat ? 1.0 : 0.0;
+      `);
+    shader.fragmentShader = `varying float vSeatHover;\n${shader.fragmentShader}`
+      .replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        // Visible even with mobile post-processing disabled; bloom adds a
+        // soft halo at higher quality. Keep the surface shading underneath.
+        totalEmissiveRadiance += vec3(1.0, 0.55, 0.12) * 1.8 * vSeatHover;
+      `);
+  };
+}
+
+function upholsteryMaterial(kind: SeatKind, textures: CinemaTextures | null, fallbackWeave: THREE.Texture, hover: THREE.IUniform<number>) {
   const t = textures?.seat;
+  const highlight = seatHighlight(hover, true);
   switch (kind) {
     case 'classic':
       // Hard-wearing woven fabric (moquette): matt, a visible weave, no sheen.
       return t
-        ? <meshStandardMaterial onBeforeCompile={lightPicks} key="woven" map={t.wovenColor} roughness={0.96} normalMap={t.wovenNormal} normalScale={[0.55, 0.55]} />
-        : <meshStandardMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.96} bumpMap={fallbackWeave} bumpScale={0.012} />;
+        ? <meshStandardMaterial onBeforeCompile={highlight} key="woven" map={t.wovenColor} roughness={0.96} normalMap={t.wovenNormal} normalScale={[0.55, 0.55]} />
+        : <meshStandardMaterial onBeforeCompile={highlight} key="plain" roughness={0.96} bumpMap={fallbackWeave} bumpScale={0.012} />;
     case 'prime':
       // Velvet: pile relief, varying roughness, and "sheen" (the soft bright
       // rim real velvet shows where it turns away from the light).
       return t
-        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="velvet" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.7, 0.7]} sheen={1} sheenRoughness={0.55} sheenColor="#e0a7a7" />
-        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.92} sheen={0.65} sheenRoughness={0.85} sheenColor="#d4a5a5" bumpMap={fallbackWeave} bumpScale={0.018} />;
+        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="velvet" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.7, 0.7]} sheen={1} sheenRoughness={0.55} sheenColor="#e0a7a7" />
+        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.92} sheen={0.65} sheenRoughness={0.85} sheenColor="#d4a5a5" bumpMap={fallbackWeave} bumpScale={0.018} />;
     case 'premium':
       // Deeper, glossier plush velvet.
       return t
-        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plush" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.95, 0.95]} sheen={1} sheenRoughness={0.4} sheenColor="#f2bcbc" />
-        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.9} sheen={0.8} sheenRoughness={0.6} sheenColor="#e0b0b0" />;
+        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="plush" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.95, 0.95]} sheen={1} sheenRoughness={0.4} sheenColor="#f2bcbc" />
+        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.9} sheen={0.8} sheenRoughness={0.6} sheenColor="#e0b0b0" />;
     case 'recliner':
       // Pebble-grain leather with a light protective top coat.
       return t
-        ? <meshPhysicalMaterial onBeforeCompile={lightPicks} key="leather" map={t.leatherColor} roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
-        : <meshPhysicalMaterial onBeforeCompile={lightPicks} key="plain" roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
+        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="leather" map={t.leatherColor} roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
+        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
   }
 }
 
 /** Everything else on the model: plastic, metal or black leather. */
-function trimMaterial(kind: SeatKind, textures: CinemaTextures | null) {
+function trimMaterial(kind: SeatKind, textures: CinemaTextures | null, hover: THREE.IUniform<number>) {
   const t = textures?.seat;
   switch (kind) {
     case 'classic':
-      return <meshStandardMaterial color="#151416" roughness={0.6} metalness={0} />; // moulded plastic
+      return <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} color="#151416" roughness={0.6} metalness={0} />; // moulded plastic
     case 'prime':
-      return <meshStandardMaterial color={COLORS.frame} roughness={0.38} metalness={0.55} />; // powder-coated metal
+      return <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} color={COLORS.frame} roughness={0.38} metalness={0.55} />; // powder-coated metal
     case 'premium':
     case 'recliner':
       return t
-        ? <meshStandardMaterial key="leather" color="#1c191a" roughness={0.9} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.8, 0.8]} />
-        : <meshStandardMaterial key="plain" color="#1c191a" roughness={0.6} />;
+        ? <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} key="leather" color="#1c191a" roughness={0.9} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.8, 0.8]} />
+        : <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} key="plain" color="#1c191a" roughness={0.6} />;
   }
 }
 
@@ -1112,12 +1134,24 @@ function trimMaterial(kind: SeatKind, textures: CinemaTextures | null) {
  * ids are local to each model's mesh; `groups` maps them back to seat indices.
  */
 function SeatInstances({ seats, layout, selected, own, suggested, best, focusedId, onHover, onPick, arrivals, reducedMotion }: SeatsProps) {
-  const models = useMemo(makeSeatModels, []);
+  const models = useMemo(() => {
+    const result = makeSeatModels();
+    for (const kind of SEAT_KINDS) {
+      // Reject rays outside each part's bounds before checking its triangles.
+      // Picking uses the rendered geometry, with no oversized proxy volumes.
+      result[kind].upholstery.computeBoundingBox();
+      result[kind].trim.computeBoundingBox();
+    }
+    return result;
+  }, []);
   const fallbackWeave = useMemo(makeFabricTexture, []);
   const textures = useCinemaTextures();
   const upholstery = useRef<Partial<Record<SeatKind, THREE.InstancedMesh | null>>>({});
   const trim = useRef<Partial<Record<SeatKind, THREE.InstancedMesh | null>>>({});
   const hovered = useRef<number | null>(null);
+  const hoverUniforms = useMemo<Record<SeatKind, THREE.IUniform<number>>>(() => ({
+    classic: { value: -1 }, prime: { value: -1 }, premium: { value: -1 }, recliner: { value: -1 },
+  }), []);
   const invalidate = useThree((state) => state.invalidate);
   const gl = useThree((state) => state.gl);
   useEffect(() => () => {
@@ -1158,13 +1192,10 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
     invalidate();
   }, [seats, groups, layout, focusedId, invalidate]);
 
-  // Pick targets and status dots: one instance per seat, in seat order, so
-  // instanceId is the seat index.
-  const hitbox = useRef<THREE.InstancedMesh>(null);
+  // Status dots have one instance per seat, in seat order.
   const pips = useRef<THREE.InstancedMesh>(null);
-  const hitGeometry = useMemo(() => new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), []);
   const pipGeometry = useMemo(() => new THREE.CircleGeometry(PIP_RADIUS, 24), []);
-  useEffect(() => () => { hitGeometry.dispose(); pipGeometry.dispose(); }, [hitGeometry, pipGeometry]);
+  useEffect(() => () => pipGeometry.dispose(), [pipGeometry]);
 
   const pipMatrix = useCallback((dummy: THREE.Object3D, seat: HallSeat, scale: number) => {
     const p = layout.seats.get(seat.id);
@@ -1184,29 +1215,13 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
-    const box = hitbox.current;
     const dots = pips.current;
+    if (!dots) return;
     seats.forEach((seat, i) => {
-      const p = layout.seats.get(seat.id);
-      if (!p) return;
-      if (box) {
-        const kind = seatKind(seat.category);
-        dummy.position.set(...p.position);
-        dummy.rotation.set(0, p.rotationY, 0);
-        // The whole seat, armrest to armrest and floor to headrest, plus the
-        // floating status dot above it.
-        const hidden = seat.id === focusedId;
-        dummy.scale.set(hidden ? 0 : SEAT_SIDE_X[kind] * 2 + 0.06, hidden ? 0 : PIP_HEIGHT + PIP_RADIUS * 1.5, hidden ? 0 : kind === 'recliner' ? 1.2 : 0.9);
-        dummy.updateMatrix();
-        box.setMatrixAt(i, dummy.matrix);
-      }
-      if (dots && pipMatrix(dummy, seat, pipScale(seat, false))) dots.setMatrixAt(i, dummy.matrix);
+      if (pipMatrix(dummy, seat, pipScale(seat, false))) dots.setMatrixAt(i, dummy.matrix);
     });
-    for (const m of [box, dots]) {
-      if (!m) continue;
-      m.instanceMatrix.needsUpdate = true;
-      m.computeBoundingSphere();
-    }
+    dots.instanceMatrix.needsUpdate = true;
+    dots.computeBoundingSphere();
     invalidate();
   }, [seats, layout, focusedId, pipMatrix, pipScale, invalidate]);
 
@@ -1281,6 +1296,9 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
     if (hovered.current === index) return;
     const previous = hovered.current;
     hovered.current = index;
+    for (const kind of SEAT_KINDS) {
+      hoverUniforms[kind].value = index === null ? -1 : groups[kind].indexOf(index);
+    }
     gl.domElement.style.cursor = index === null ? '' : 'pointer';
     onHover(index);
     // Only the old and new hover need recolouring, not every seat in the hall.
@@ -1314,16 +1332,37 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
   };
   useEffect(() => () => { gl.domElement.style.cursor = ''; }, [gl]);
 
-  // Entering or leaving a seat view moves the camera under a still mouse, so
-  // the last hover is stale: clear its highlight and tooltip.
+  // Camera/layout changes and refreshed instance ordering invalidate the
+  // last pointer hit: clear its highlight and tooltip together.
   useEffect(() => {
+    for (const kind of SEAT_KINDS) hoverUniforms[kind].value = -1;
     if (hovered.current === null) return;
     hovered.current = null;
     gl.domElement.style.cursor = '';
     onHover(null);
     paint();
-    // Only a focus change should trigger this reset, not new seat data.
-  }, [focusedId]);
+  }, [focusedId, groups, layout]);
+
+  const seatEvents = (members?: readonly number[]) => {
+    const indexFor = (instanceId: number | undefined) => {
+      const index = instanceId === undefined ? undefined : members ? members[instanceId] : instanceId;
+      return index === undefined || !seats[index] || seats[index].id === focusedId ? null : index;
+    };
+    return {
+      onPointerMove: (e: ThreeEvent<PointerEvent>) => {
+        e.stopPropagation();
+        setHover(indexFor(e.instanceId));
+      },
+      onPointerOut: () => setHover(null),
+      onClick: (e: ThreeEvent<MouseEvent>) => {
+        e.stopPropagation();
+        const index = indexFor(e.instanceId);
+        // Ignore the click that ends a drag-to-rotate.
+        if (e.delta > 6 || index === null) return;
+        onPick(index);
+      },
+    };
+  };
 
   return (
     <>
@@ -1335,41 +1374,27 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
             <instancedMesh
               ref={(mesh) => { upholstery.current[kind] = mesh; }}
               args={[models[kind].upholstery, undefined, members.length]}
-              raycast={() => null}
+              {...seatEvents(members)}
             >
-              {upholsteryMaterial(kind, textures, fallbackWeave)}
+              {upholsteryMaterial(kind, textures, fallbackWeave, hoverUniforms[kind])}
             </instancedMesh>
-            <instancedMesh ref={(mesh) => { trim.current[kind] = mesh; }} args={[models[kind].trim, undefined, members.length]} raycast={() => null}>
-              {trimMaterial(kind, textures)}
+            <instancedMesh ref={(mesh) => { trim.current[kind] = mesh; }} args={[models[kind].trim, undefined, members.length]} {...seatEvents(members)}>
+              {trimMaterial(kind, textures, hoverUniforms[kind])}
             </instancedMesh>
           </group>
         );
       })}
       {/* Status dots: what the overview reads from, whatever the lighting does
           to the upholstery. Unlit, so haze, grade and shadow can't mute them. */}
-      <instancedMesh key={`pips:${seats.length}`} ref={pips} args={[pipGeometry, undefined, seats.length]} raycast={() => null} renderOrder={2}>
-        <meshBasicMaterial toneMapped={false} fog={false} transparent opacity={0.95} depthWrite={false} />
-      </instancedMesh>
-      {/* Invisible pick boxes, one per seat: the whole seat and its dot are
-          clickable, not just the thin cushion. */}
       <instancedMesh
-        key={`hit:${seats.length}`}
-        ref={hitbox}
-        args={[hitGeometry, undefined, seats.length]}
-        visible={false}
-        onPointerMove={(e: ThreeEvent<PointerEvent>) => {
-          e.stopPropagation();
-          setHover(e.instanceId === undefined ? null : e.instanceId);
-        }}
-        onPointerOut={() => setHover(null)}
-        onClick={(e: ThreeEvent<MouseEvent>) => {
-          e.stopPropagation();
-          // Ignore the click that ends a drag-to-rotate.
-          if (e.delta > 6 || e.instanceId === undefined) return;
-          onPick(e.instanceId);
-        }}
+        key={`pips:${seats.length}`}
+        ref={pips}
+        args={[pipGeometry, undefined, seats.length]}
+        raycast={focusedId ? () => null : THREE.InstancedMesh.prototype.raycast}
+        {...seatEvents()}
+        renderOrder={2}
       >
-        <meshBasicMaterial />
+        <meshBasicMaterial toneMapped={false} fog={false} transparent opacity={0.95} depthWrite={false} />
       </instancedMesh>
     </>
   );

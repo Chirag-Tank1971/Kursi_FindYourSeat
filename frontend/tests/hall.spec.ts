@@ -1,5 +1,106 @@
 import { expect, test } from '@playwright/test';
-import { openHall } from './hall-fixture';
+import { hallSeats, openHall } from './hall-fixture';
+import { computeHallLayout } from '../components/hall/seat-layout';
+import { PerspectiveCamera, Vector3 } from 'three';
+
+test('empty space above all four chair styles is not interactive in seated view', async ({ page }) => {
+  const views = [
+    { section: 'D', from: 'B', to: 'A' }, // classic
+    { section: 'A', from: 'D', to: 'C' }, // standard
+    { section: 'A', from: 'H', to: 'G' }, // premium
+    { section: 'A', from: 'J', to: 'I' }, // recliner
+  ];
+  const hall = await openHall(page, undefined, views.map(v => `${v.section}-${v.from}-4`));
+  const layout = computeHallLayout(hallSeats);
+  const canvas = hall.locator('canvas');
+  const seatLabel = hall.locator('.hall3d-seatbar-info strong');
+  for (const { section, from, to } of views) {
+    await page.getByRole('button', { name: `Show section ${section}, row ${from}, seat 5 in the hall` }).click();
+    await expect(seatLabel).toContainText(`Section ${section} · Row ${from} · Seat 5`);
+    await canvas.scrollIntoViewIfNeeded();
+    const box = (await canvas.boundingBox())!;
+    const camera = new PerspectiveCamera(48, box.width / box.height, 0.05, 300);
+    camera.position.set(...layout.seats.get(`${section}-${from}-4`)!.eye);
+    camera.lookAt(0, layout.screen.bottom + layout.screen.height * 0.42, layout.screen.z);
+    camera.updateMatrixWorld();
+    const target = layout.seats.get(`${section}-${to}-4`)!;
+    const point = (height: number) => {
+      const p = new Vector3(target.position[0], target.position[1] + height, target.position[2] + 0.35).project(camera);
+      return { x: box.x + (p.x + 1) * box.width / 2, y: box.y + (1 - p.y) * box.height / 2 };
+    };
+    // Within the old box extending to 1.5 m, but above every chair model.
+    const above = point(1.42);
+    expect(above.x).toBeGreaterThan(box.x);
+    expect(above.x).toBeLessThan(box.x + box.width);
+    expect(above.y).toBeGreaterThan(box.y);
+    expect(above.y).toBeLessThan(box.y + box.height);
+    await page.mouse.move(above.x, above.y);
+    await expect(canvas).not.toHaveCSS('cursor', 'pointer');
+    await page.mouse.click(above.x, above.y);
+    await expect(seatLabel).toContainText(`Row ${from} · Seat 5`);
+  }
+});
+
+test('hovering another chair from a seat view lights its surface and clears on exit', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (/shader error|VALIDATE_STATUS false/i.test(message.text())) errors.push(message.text());
+  });
+  const hall = await openHall(page);
+  await hall.getByRole('button', { name: 'Best seats' }).click();
+  await hall.getByRole('button', { name: 'Preview seat' }).click();
+  const canvas = hall.locator('canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const label = await hall.locator('.hall3d-seatbar-info strong').innerText();
+  const box = (await canvas.boundingBox())!;
+
+  // Find a visible chair below the screen without depending on one exact
+  // pixel across GPU drivers. Cursor feedback comes from the chair geometry.
+  let target: { x: number; y: number } | undefined;
+  await expect(async () => {
+    for (const y of [0.85, 0.75, 0.95, 0.65]) {
+      for (const x of [0.4, 0.6, 0.3, 0.7, 0.5]) {
+        await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+        if (await canvas.evaluate(el => el.style.cursor === 'pointer')) {
+          target = { x: box.x + box.width * x, y: box.y + box.height * y };
+          return;
+        }
+      }
+    }
+    throw new Error('No chair under the pointer');
+  }).toPass();
+
+  // Read actual rendered pixels, including the dark backrest. This also
+  // exercises the fallback without bloom (the fixture uses reduced motion).
+  const warmPixels = async () => {
+    const png = (await canvas.screenshot()).toString('base64');
+    return page.evaluate(async data => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const sample = document.createElement('canvas');
+      sample.width = image.width; sample.height = image.height;
+      const ctx = sample.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4)
+        if (pixels[i] > 170 && pixels[i + 1] > 80 && pixels[i] > pixels[i + 2] * 1.5) count++;
+      return count;
+    }, png);
+  };
+  await page.mouse.move(0, 0);
+  const before = await warmPixels();
+  await page.mouse.move(target!.x, target!.y);
+  await expect.poll(warmPixels).toBeGreaterThan(before + 25);
+  await expect(hall.locator('.hall3d-seatbar-info strong')).toHaveText(label, { useInnerText: true });
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => Math.abs(await warmPixels() - before)).toBeLessThan(25);
+  await page.mouse.click(target!.x, target!.y);
+  await expect(hall.locator('.hall3d-seatbar-info strong')).not.toHaveText(label, { useInnerText: true });
+  expect(errors).toEqual([]);
+});
 
 test('preview, pick and compare two seat views', async ({ page }) => {
   const errors: string[] = [];

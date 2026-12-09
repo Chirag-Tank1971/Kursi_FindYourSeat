@@ -1,4 +1,10 @@
 import { expect, type Page } from '@playwright/test';
+import type { HallSeat } from '../components/hall/Hall3D';
+
+export const hallSeats: HallSeat[] = ['A', 'B', 'C', 'D', 'E'].flatMap(section => Array.from('ABCDEFGHIJ').flatMap((row, r) =>
+  Array.from({ length: 10 }, (_, i) => ({ id: [section, row, i].join('-'), section, row, number: i + 1, pricePaise: 30000,
+    category: section >= 'D' ? 'classic' : r >= 8 ? 'recliner' : r >= 4 ? 'premium' : 'prime',
+    state: ((r * 11 + i * 7 + section.charCodeAt(0)) % 13 === 0) ? 'held' : 'available' }))));
 
 /**
  * Opens the demo event's 3D hall with mocked API data. With `confirmed`, the
@@ -8,10 +14,7 @@ import { expect, type Page } from '@playwright/test';
 export async function openHall(page: Page, live?: { heldId?: string }, confirmed?: string[]) {
   const event = { id: 'fixture', name: 'Kursi Launch Night', venue: 'Kursi Arena, Mumbai', startsAt: '2027-02-20T14:00:00Z',
     status: 'on_sale', highDemand: false, maxSeatsPerBooking: 6 };
-  const seats = ['A', 'B', 'C', 'D', 'E'].flatMap(section => Array.from('ABCDEFGHIJ').flatMap((row, r) =>
-    Array.from({ length: 10 }, (_, i) => ({ id: [section, row, i].join('-'), section, row, number: i + 1, pricePaise: 30000,
-      category: section >= 'D' ? 'classic' : r >= 8 ? 'recliner' : r >= 4 ? 'premium' : 'prime',
-      state: ((r * 11 + i * 7 + section.charCodeAt(0)) % 13 === 0) ? 'held' : 'available' }))));
+  const seats = hallSeats;
   await page.addInitScript((booked) => {
     sessionStorage.setItem('kursi-session', JSON.stringify({ token: 'fixture', name: 'Guest' }));
     if (booked) sessionStorage.setItem('kursi-booking', JSON.stringify({ id: 'fixture-booking', eventId: 'fixture' }));
