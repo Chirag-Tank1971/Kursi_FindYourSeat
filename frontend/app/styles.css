@@ -40,6 +40,9 @@ img{max-width:100%}
 /* Header */
 .topbar{position:sticky;top:0;z-index:50;height:64px;padding:0 var(--pad);display:flex;align-items:center;justify-content:space-between;gap:20px;background:rgba(27,19,17,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .wordmark,.footer-logo{border:0;background:none;padding:0;font:800 30px/1 var(--display);letter-spacing:.01em;color:var(--brass)}
+.wordmark,.footer-logo{display:inline-flex;align-items:center}
+.brand-mark{display:block;width:32px;height:32px;margin-right:9px}
+.brand-dot{color:#d43e48}
 .wordmark:hover:not(:disabled){color:var(--brass-2)}
 .wordmark:disabled{opacity:1;cursor:default}
 .top-actions{display:flex;align-items:center;gap:clamp(12px,2.4vw,28px)}

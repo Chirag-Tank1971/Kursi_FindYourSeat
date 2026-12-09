@@ -10,6 +10,7 @@ const text = Schibsted_Grotesk({ subsets: ['latin'], weight: ['400', '500', '600
 export const metadata: Metadata = {
   title: 'Kursi | Find your seat',
   description: 'See the screen from any seat before you book it.',
+  icons: { icon: '/kursi-mark.svg' },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

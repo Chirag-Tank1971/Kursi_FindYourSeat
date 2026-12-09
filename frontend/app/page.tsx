@@ -275,7 +275,7 @@ export default function Home() {
   const showList = () => { leaveEvent(); setPage('home'); setError(''); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); };
   return <main className={`shell page-${event && page === 'home' ? 'booking' : page}`}>
     <header className="topbar">
-      <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); window.scrollTo({ top: 0 }); }} disabled={activeBooking} aria-label="Kursi home">kursi</button>
+      <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); window.scrollTo({ top: 0 }); }} disabled={activeBooking} aria-label="Kursi home"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></button>
       <nav className="top-actions" aria-label="Account">
         <button className="nav-link" disabled={activeBooking} onClick={showList}>Shows</button>
         {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
@@ -448,6 +448,6 @@ export default function Home() {
         )}
       </section>
     )}
-    <footer className="site-footer"><span className="footer-logo">kursi</span><p>Kursi is a demo booking system. Payments are simulated and no money is taken.</p></footer>
+    <footer className="site-footer"><span className="footer-logo"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></span><p>Kursi is a demo booking system. Payments are simulated and no money is taken.</p></footer>
   </main>;
 }
