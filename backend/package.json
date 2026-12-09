@@ -22,6 +22,7 @@
     "db:migrate:down": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js down --migrations-dir migrations --migration-file-language sql",
     "db:migrate:create": "node-pg-migrate create --migrations-dir migrations --migration-file-language sql",
     "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed.ts",
+    "movies:import": "tsx --env-file-if-exists=.env src/scripts/import-movies.ts",
     "migrate:prod": "node-pg-migrate up --migrations-dir migrations --migration-file-language sql",
     "seed:prod": "node dist/scripts/seed.js"
   },

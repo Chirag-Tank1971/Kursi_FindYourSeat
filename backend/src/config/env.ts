@@ -30,6 +30,7 @@ const envSchema = z
     DB_LOCK_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
 
     REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    TMDB_READ_ACCESS_TOKEN: z.string().min(1).optional(),
 
     // Signs login tokens. Long and random: anyone who knows it can log in as anyone.
     JWT_SECRET: z.string().min(32, 'must be at least 32 characters (use a random value)'),

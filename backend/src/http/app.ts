@@ -22,6 +22,7 @@ import type { OrderProvider } from '../modules/payments/razorpay-order';
 import { requireAdmission } from '../modules/waiting-room/waiting-room';
 import { waitingRoomRouter } from './routes/waiting-room';
 import { seatStreamRouter } from './routes/seat-stream';
+import { upcomingRouter } from './routes/upcoming';
 
 export interface AppDeps {
   db: Pool;
@@ -99,6 +100,7 @@ export function createApp(deps: AppDeps): Express {
   // Opt-in only: dev login has no password check (DECISIONS.md D36).
   app.use(authRouter(deps));
   app.use(eventsRouter(deps));
+  app.use(upcomingRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
   app.use(seatStreamRouter(deps));
   app.use(waitingRoomRouter(deps));
   if (
