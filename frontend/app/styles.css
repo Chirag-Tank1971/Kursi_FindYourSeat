@@ -1175,3 +1175,275 @@ html.lenis{scroll-behavior:auto}
 @keyframes lamp-swing-b{0%{rotate:0deg}18%{rotate:calc(var(--swing,1) * -8deg)}42%{rotate:calc(var(--swing,1) * 5deg)}63%{rotate:calc(var(--swing,1) * -2.6deg)}82%{rotate:calc(var(--swing,1) * 1deg)}100%{rotate:0deg}}
 @keyframes pool-swing-a{0%{left:50%}18%{left:calc(50% + var(--swing,1) * 46px)}42%{left:calc(50% - var(--swing,1) * 28px)}63%{left:calc(50% + var(--swing,1) * 14px)}82%{left:calc(50% - var(--swing,1) * 5px)}100%{left:50%}}
 @keyframes pool-swing-b{0%{left:50%}18%{left:calc(50% + var(--swing,1) * 46px)}42%{left:calc(50% - var(--swing,1) * 28px)}63%{left:calc(50% + var(--swing,1) * 14px)}82%{left:calc(50% - var(--swing,1) * 5px)}100%{left:50%}}
+
+/* ---- 2D seat grid (components/seats/SeatGrid.tsx) ----
+   The cells are divs in an ARIA grid now (one Tab stop, arrow keys inside),
+   so they get the button look and a clear keyboard focus ring here. */
+.seat-grid-help{margin:0 0 14px;font-size:13px;color:var(--smoke)}
+.seat-grid .seat{position:relative;display:inline-grid;place-items:center;cursor:pointer;user-select:none;transition:border-color 140ms ease,background-color 140ms ease,box-shadow 140ms ease}
+.seat-grid .seat.unavailable,.seat-grid .seat[aria-disabled=true]{cursor:not-allowed}
+.seat-grid .seat:hover:not(.unavailable):not(.selected){border-color:var(--brass);color:var(--brass-2)}
+.seat-grid .seat:focus{outline:none}
+.seat-grid .seat:focus-visible{outline:3px solid var(--beam);outline-offset:2px;z-index:1}
+/* A friend in your party picked it: their colour, and their initials. */
+.seat-grid .seat.party-pick{border-color:var(--party);background:color-mix(in srgb,var(--party) 26%,transparent);color:var(--beam)}
+.seat-party-badge{position:absolute;right:-7px;top:-8px;min-width:16px;height:16px;padding:0 3px;border-radius:8px;background:var(--party);color:#140f0d;font:700 9px/16px var(--body,inherit);letter-spacing:.02em;pointer-events:none}
+/* Drawn by CSS so the initials stay out of the seat's accessible name (WCAG 2.5.3). */
+.seat-party-badge::before{content:attr(data-initials)}
+/* A friend is looking at it right now: a soft ring in their colour. */
+.seat-grid .seat.party-looking{box-shadow:0 0 0 2px var(--party),0 0 14px color-mix(in srgb,var(--party) 60%,transparent)}
+/* Someone outside your party just took it. */
+.seat-grid .seat.just-taken{animation:seat-taken 1.4s ease-out}
+@keyframes seat-taken{0%{background:#e94d56;border-color:#e94d56;scale:1.2}30%{scale:1}100%{background:#3a2e2b;border-color:#3a2e2b}}
+.seat-grid-live{min-height:1.4em;margin:12px 0 0;font-size:13px;color:var(--brass-2)}
+@media(prefers-reduced-motion:no-preference){
+  .seat-grid .seat.party-looking{animation:party-look 1.6s ease-in-out infinite alternate}
+}
+@keyframes party-look{to{box-shadow:0 0 0 2px var(--party),0 0 22px color-mix(in srgb,var(--party) 85%,transparent)}}
+
+/* ---- Booking together (components/party/PartyBar.tsx) ---- */
+.party-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 24px;margin:18px 0 6px;padding:16px 18px;border:1px solid var(--line);background:linear-gradient(100deg,rgba(210,163,92,.08),transparent 60%)}
+.party-intro{display:grid;gap:4px;min-width:0;flex:1 1 320px}
+.party-intro strong{font-size:15px}
+.party-intro span{font-size:13px;color:var(--smoke)}
+.party-start{display:inline-flex;align-items:center;gap:10px}
+.party-start svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+.party-bar.is-active{border-color:rgba(210,163,92,.45)}
+.party-members{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none;flex:1 1 100%}
+.party-members li{display:inline-flex;align-items:center;gap:8px;padding:4px 12px 4px 4px;border:1px solid color-mix(in srgb,var(--party) 55%,transparent);border-radius:999px;background:color-mix(in srgb,var(--party) 12%,transparent);font-size:13px}
+.party-avatar{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--party);color:#140f0d;font-size:11px;font-weight:800}
+.party-count{color:var(--smoke);font-size:12px}
+.party-status{margin:0;flex:1 1 260px;font-size:13px;color:var(--smoke)}
+.party-bar[data-status=reconnecting] .party-status{color:var(--brass-2)}
+.party-actions{display:flex;align-items:center;gap:16px}
+@media(prefers-reduced-motion:no-preference){
+  .party-members li{animation:party-join 420ms cubic-bezier(.22,1,.36,1) both}
+}
+@keyframes party-join{from{opacity:0;translate:0 6px;scale:.9}}
+
+/* ---------- How it's built: the case study page ---------- */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.case{min-height:100vh;background:radial-gradient(1200px 520px at 50% -180px,rgba(210,163,92,.13),transparent 70%),var(--house)}
+.case .wordmark{text-decoration:none}
+.case-back{min-height:40px;padding:0 16px;font-size:14px;text-decoration:none}
+.case-hero{max-width:1180px;margin:0 auto;padding:clamp(56px,10vw,120px) var(--pad) 56px}
+.case-hero h1{margin:0;font:800 clamp(54px,9vw,112px)/.92 var(--display);letter-spacing:-.005em;color:var(--beam);text-wrap:balance}
+.case-lede{max-width:62ch;margin:28px 0 0;font-size:clamp(17px,1.6vw,19px);line-height:1.6;color:var(--smoke)}
+.case-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin:52px 0 0;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.case-facts div{padding:20px 22px;background:var(--house)}
+.case-facts dt{font-size:13px;color:var(--smoke)}
+.case-facts dd{margin:6px 0 0;font:800 clamp(30px,3.4vw,42px)/1 var(--display);color:var(--brass);font-variant-numeric:tabular-nums}
+.case-body{display:grid;grid-template-columns:220px minmax(0,1fr);gap:clamp(32px,5vw,72px);max-width:1180px;margin:0 auto;padding:0 var(--pad) 96px}
+.case-toc ol{position:sticky;top:96px;margin:0;padding:0;list-style:none;counter-reset:ch;border-left:1px solid var(--line)}
+.case-toc li{counter-increment:ch}
+.case-toc a{display:flex;gap:10px;padding:7px 0 7px 16px;margin-left:-1px;border-left:1px solid transparent;font-size:14px;color:var(--smoke);text-decoration:none;transition:color 140ms ease,border-color 140ms ease}
+.case-toc a::before{content:counter(ch,decimal-leading-zero);font-variant-numeric:tabular-nums;color:var(--smoke-2)}
+.case-toc a:hover{color:var(--beam);border-left-color:var(--brass)}
+.case-article{max-width:72ch}
+.case-article section{padding:56px 0;border-top:1px solid var(--line);scroll-margin-top:72px}
+.case-article section:first-child{padding-top:8px;border-top:0}
+.case-article h2{margin:0 0 20px;font:800 clamp(34px,4vw,48px)/1 var(--display);color:var(--beam)}
+.case-article h3{margin:36px 0 14px;font:600 24px/1.1 var(--display);color:var(--brass-2)}
+.case-article p{margin:0 0 16px;line-height:1.7;color:rgba(244,238,226,.86)}
+.case-article code{padding:1px 5px;border-radius:3px;background:var(--house-3);font:500 .88em/1.4 ui-monospace,'Cascadia Code',Consolas,monospace;color:var(--brass-2)}
+.case-points{display:grid;gap:12px;margin:20px 0 0;padding:0;list-style:none}
+.case-points li{padding-left:18px;border-left:2px solid var(--velvet-2);line-height:1.6;color:var(--smoke)}
+.case-points strong{color:var(--beam);font-weight:600}
+
+/* The party message path, drawn as a filmstrip of steps. */
+.case-flow{display:grid;gap:0;margin:28px 0;padding:0;list-style:none;counter-reset:step}
+.case-flow li{position:relative;display:grid;grid-template-columns:150px 1fr;gap:18px;padding:16px 18px 16px 52px;border:1px solid var(--line);border-bottom:0;background:var(--house-2);counter-increment:step}
+.case-flow li:first-child{border-radius:6px 6px 0 0}
+.case-flow li:last-child{border-bottom:1px solid var(--line);border-radius:0 0 6px 6px}
+.case-flow li::before{content:counter(step);position:absolute;left:16px;top:16px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--brass);color:#24160f;font:700 12px/1 var(--text)}
+.case-flow li:not(:last-child)::after{content:'';position:absolute;left:26px;top:40px;bottom:-16px;width:2px;background:linear-gradient(var(--brass),transparent);z-index:1}
+.case-flow b{font-weight:600;color:var(--beam)}
+.case-flow span{font-size:15px;line-height:1.55;color:var(--smoke)}
+
+.case-demo{margin:28px 0;padding:24px clamp(16px,3vw,28px) 20px;border:1px solid var(--line);border-radius:8px;background:var(--house-2)}
+.case-demo .stage{margin:0 4% 26px}
+.case-demo .seat-map{max-height:none}
+
+.case-keys,.case-scores{width:100%;margin:24px 0;border-collapse:collapse;font-size:15px}
+.case-keys caption,.case-scores caption{padding-bottom:10px;text-align:left;font-size:13px;color:var(--smoke)}
+.case-keys th,.case-keys td,.case-scores th,.case-scores td{padding:11px 14px 11px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.case-keys thead th,.case-scores thead th{font-size:13px;font-weight:600;color:var(--smoke)}
+.case-keys td{color:var(--smoke)}
+.case-keys td:first-child{white-space:nowrap;padding-right:24px}
+.case-scores tbody th{font-weight:500;color:var(--beam)}
+.case-scores td{font-variant-numeric:tabular-nums;color:var(--smoke)}
+.case-scores td:nth-child(3){color:var(--brass-2);font-weight:600}
+kbd{display:inline-block;min-width:24px;padding:2px 7px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:4px;background:var(--house-3);font:500 12px/1.4 var(--text);text-align:center;color:var(--beam)}
+
+.case-code{margin:24px 0;padding:20px 22px;overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:#140e0c}
+.case-article .case-code code{padding:0;background:none;font-size:13.5px;line-height:1.65;color:var(--beam)}
+
+.case-layers{display:grid;gap:0;margin:20px 0 0}
+.case-layers div{display:grid;grid-template-columns:150px 1fr;gap:18px;padding:14px 0;border-bottom:1px solid var(--line)}
+.case-layers dt{font-weight:600;color:var(--brass-2)}
+.case-layers dd{margin:0;line-height:1.6;color:var(--smoke)}
+
+.case-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;margin:0;padding:0;list-style:none}
+.case-swatches li{padding:12px 12px 14px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+.case-chip{display:block;height:64px;margin-bottom:12px;border-radius:4px;border:1px solid var(--line)}
+.case-swatches b{font-weight:600}
+.case-swatches code{font-size:12px}
+.case-hex{float:right;font-size:12px;color:var(--smoke-2);font-variant-numeric:tabular-nums}
+.case-article .case-swatches p{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--smoke)}
+.case-type{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.case-type>div{padding:18px;border:1px solid var(--line);border-radius:6px}
+.case-article .case-type p{margin:0;font-size:14px;color:var(--smoke)}
+.case-article .case-type .case-type-display{margin-bottom:10px;font:800 40px/1 var(--display);color:var(--beam)}
+.case-article .case-type .case-type-text{margin-bottom:10px;font:600 28px/1.1 var(--text);color:var(--beam)}
+.case-row{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px}
+.case-seats span{display:inline-flex;align-items:center;gap:10px;font-size:14px;color:var(--smoke)}
+.case-seats .seat{display:inline-block}
+.case-article .case-note{margin-top:14px;font-size:14px;color:var(--smoke)}
+
+@media(max-width:900px){
+  .case-body{grid-template-columns:minmax(0,1fr)}
+  .case-toc{position:sticky;top:64px;z-index:5;margin:0 calc(var(--pad) * -1);padding:0 var(--pad);background:rgba(27,19,17,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .case-toc ol{position:static;display:flex;gap:4px;overflow-x:auto;border-left:0;scrollbar-width:none}
+  .case-toc a{padding:12px 10px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;margin:0}
+  .case-toc a:hover{border-bottom-color:var(--brass)}
+  .case-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .case-flow li,.case-layers div{grid-template-columns:1fr;gap:4px}
+  .case-type{grid-template-columns:1fr}
+}
+.footer-link{margin-left:auto;font-size:14px;color:var(--brass-2);text-underline-offset:3px}
+.footer-link:hover{color:var(--beam)}
+
+/* ---------- Floating seat plan over the 3D hall (SeatPlan.tsx) ---------- */
+.seat-plan{position:absolute;top:14px;right:14px;z-index:3;width:clamp(220px,24vw,300px);display:flex;flex-direction:column;border:1px solid rgba(244,238,226,.16);border-radius:8px;background:rgba(20,15,14,.82);backdrop-filter:blur(10px) saturate(1.2);box-shadow:0 18px 40px rgba(0,0,0,.45);color:var(--beam);overflow:hidden}
+.seat-plan-head{display:flex;align-items:center;gap:10px;padding:9px 8px 9px 12px;border-bottom:1px solid rgba(244,238,226,.1);font-size:12px}
+.seat-plan-head strong{font-weight:700}
+.seat-plan-count{margin-left:auto;color:var(--smoke);font-variant-numeric:tabular-nums}
+.seat-plan-close{display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--smoke);cursor:pointer}
+.seat-plan-close:hover{background:rgba(244,238,226,.08);color:var(--beam)}
+.seat-plan svg path,.seat-plan-chip svg path{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.seat-plan-close svg,.seat-plan-chip svg{width:14px;height:14px}
+.seat-plan-map{display:block;width:100%;height:auto;max-height:42vh;padding:8px 10px 6px;cursor:crosshair}
+.seat-plan-map .seat-plan-screen{stroke:var(--beam);stroke-width:.18;opacity:.8;filter:drop-shadow(0 0 .4px rgba(244,238,226,.9))}
+.seat-plan-seat{transform-box:fill-box;transform-origin:center;transition:fill .2s ease,opacity .2s ease}
+.seat-plan-seat:not(.is-free):not(.is-mine){cursor:not-allowed}
+.seat-plan-seat.is-free{cursor:pointer}
+.seat-plan-seat.is-hover{stroke:var(--beam);stroke-width:.12}
+.seat-plan-seat.is-here{stroke:var(--beam);stroke-width:.2;paint-order:stroke}
+.seat-plan-foot{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 10px 9px 12px;border-top:1px solid rgba(244,238,226,.1);font-size:12px}
+.seat-plan-seatname{flex:1;min-width:0;color:var(--smoke);line-height:1.35}
+.seat-plan-seatname b{color:var(--beam);font-weight:700;margin-right:2px}
+.seat-plan-seatname small{display:block;color:var(--brass-2);font-size:11px}
+.seat-plan-tip{color:var(--smoke)}
+.seat-plan-view{flex:none;padding:6px 10px;border:1px solid rgba(210,163,92,.5);border-radius:4px;background:transparent;color:var(--brass-2);font:600 12px/1 var(--text);cursor:pointer}
+.seat-plan-view:hover{background:var(--brass);border-color:var(--brass);color:#24160f}
+.seat-plan-chip{position:absolute;top:12px;right:12px;z-index:3;display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid rgba(244,238,226,.18);border-radius:999px;background:rgba(20,15,14,.82);backdrop-filter:blur(10px);color:var(--beam);font:600 12px/1 var(--text);cursor:pointer}
+.seat-plan-chip b{display:grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d6ed76;color:#1b1311;font-size:11px}
+.seat-plan-close:focus-visible,.seat-plan-view:focus-visible,.seat-plan-chip:focus-visible{outline:2px solid var(--brass-2);outline-offset:2px}
+@media(prefers-reduced-motion:no-preference){
+  .seat-plan{animation:plan-in .35s cubic-bezier(.2,.7,.2,1)}
+  .seat-plan-seat.is-mine{animation:plan-pick .4s cubic-bezier(.2,.7,.2,1)}
+  .seat-plan-seat.is-here{animation:plan-here 1.6s ease-in-out infinite alternate}
+}
+@keyframes plan-in{from{opacity:0;translate:8px -6px;scale:.97}}
+@keyframes plan-pick{from{scale:.3}}
+@keyframes plan-here{to{stroke-opacity:.35}}
+@media(max-width:640px){
+  .seat-plan{top:8px;right:8px;width:min(260px,calc(100% - 16px))}
+  .seat-plan-map{max-height:34vh}
+}
+
+/* ---------- Sound switch (SoundToggle.tsx) ---------- */
+.sound-toggle{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:50%;background:transparent;color:var(--smoke);cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
+.sound-toggle:hover{color:var(--beam);border-color:var(--line-2)}
+.sound-toggle svg{width:20px;height:20px;overflow:visible}
+.sound-toggle path{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:opacity .2s ease,scale .25s ease}
+.sound-toggle .sound-cone{fill:currentColor;fill-opacity:.18}
+.sound-toggle .sound-wave{transform-box:view-box;transform-origin:10px 10px}
+.sound-toggle .sound-off{opacity:0}
+.sound-toggle[aria-pressed=true]{color:var(--brass)}
+.sound-toggle[aria-pressed=false] .sound-wave{opacity:0;scale:.6}
+.sound-toggle[aria-pressed=false] .sound-off{opacity:1}
+@media(prefers-reduced-motion:no-preference){
+  .sound-toggle[aria-pressed=true]:hover .sound-wave-1{animation:sound-wave 1s ease-in-out infinite}
+  .sound-toggle[aria-pressed=true]:hover .sound-wave-2{animation:sound-wave 1s ease-in-out .15s infinite}
+}
+@keyframes sound-wave{50%{opacity:.35}}
+
+/* ---------- Curtains waiting for the first click (useStageCurtain in Landing.tsx) ---------- */
+.lobby[data-hold] .photo-curtain,.lobby[data-hold] .photo-curtain::after{animation-play-state:paused}
+.curtain-cue{position:absolute;z-index:4;pointer-events:auto;left:50%;top:36%;translate:-50% -50%;display:inline-flex;align-items:center;gap:10px;padding:12px 20px 12px 16px;border:1px solid rgba(230,194,135,.55);border-radius:999px;background:rgba(27,19,17,.62);backdrop-filter:blur(6px);color:var(--brass-2);font:600 15px/1 var(--text);letter-spacing:.01em;cursor:pointer;box-shadow:0 10px 30px rgba(0,0,0,.4);transition:background-color .2s ease,color .2s ease,border-color .2s ease}
+.curtain-cue:hover{background:var(--brass);border-color:var(--brass);color:#24160f}
+.curtain-cue:focus-visible{outline:2px solid var(--beam);outline-offset:3px}
+.curtain-cue svg{width:18px;height:18px}
+.curtain-cue path{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.curtain-cue path:first-child{fill:currentColor;fill-opacity:.2}
+@media(prefers-reduced-motion:no-preference){
+  .curtain-cue{animation:cue-in .6s .4s cubic-bezier(.2,.7,.2,1) both,cue-glow 2.8s 1s ease-in-out infinite}
+}
+@keyframes cue-in{from{opacity:0;translate:-50% calc(-50% + 10px)}}
+@keyframes cue-glow{50%{box-shadow:0 10px 30px rgba(0,0,0,.4),0 0 0 6px rgba(210,163,92,.12),0 0 28px rgba(210,163,92,.25)}}
+@media(max-width:640px){.curtain-cue{top:34%;padding:10px 16px 10px 13px;font-size:14px}}
+
+/* ---------- The lamp's pull cord (CoverFlow.tsx) ----------
+   Hangs from the can (so it swings with the lamp); --pull is how far it is
+   drawn down. Pulled, it switches the lamp: data-off puts the light out. */
+.coverflow-cord{display:none}
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .coverflow-cord{display:block;position:absolute;left:calc(50% + 15px);top:22px;width:22px;height:64px;padding:0;border:0;background:none;cursor:grab;pointer-events:auto;translate:0 var(--pull,0px);transition:translate .55s cubic-bezier(.3,1.5,.55,1);touch-action:none}
+    .coverflow-cord[data-held]{cursor:grabbing;transition:none}
+    /* the cord */
+    .coverflow-cord::before{content:'';position:absolute;left:50%;top:0;width:1.5px;height:50px;translate:-50% 0;background:linear-gradient(#3a2e26,#8d7764 30%,#6f5b4b);border-radius:1px}
+    /* the brass pull at its end */
+    .coverflow-cord::after{content:'';position:absolute;left:50%;top:48px;width:8px;height:13px;translate:-50% 0;border-radius:45% 45% 50% 50% / 35% 35% 65% 65%;background:radial-gradient(circle at 35% 30%,#f2d9a6,#c9984f 45%,#6b4a22);box-shadow:0 2px 4px #0008;transition:filter .2s ease,box-shadow .2s ease}
+    .coverflow-cord:hover::after{filter:brightness(1.15);box-shadow:0 2px 4px #0008,0 0 10px rgba(242,217,166,.45)}
+    .coverflow-cord:focus{outline:none}
+    .coverflow-cord:focus-visible::after{outline:2px solid var(--beam);outline-offset:3px}
+
+    /* Switched off: the lens cools down, the beam, pool and dust go out. */
+    .coverflow-stage[data-off] .coverflow-lamp i{animation:lamp-off .8s ease-out both}
+    /* The lamp still swings when it is off. */
+    .coverflow-stage[data-off][data-swing=a] .coverflow-lamp{animation:lamp-swing-a 1.7s ease-in-out}
+    .coverflow-stage[data-off][data-swing=b] .coverflow-lamp{animation:lamp-swing-b 1.7s ease-in-out}
+  }
+}
+@keyframes lamp-off{from{opacity:.75}to{opacity:.12}}
+
+/* ---------- The lamp lights the films (CoverFlow.tsx) ----------
+   --lamp is how much light the lamp gives: 0 off, 1 on. It is a registered
+   property, so it animates as a number: it stutters up with the lamp's own
+   flicker when switched on and dies away when the cord switches it off.
+   Every poster's brightness is multiplied by it (a dark stage when off), and
+   the film in the middle gets the lamp's warm pool of light from above. */
+@property --lamp{syntax:'<number>';inherits:true;initial-value:1}
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .coverflow-stage{--lamp:.1}
+    .coverflow-stage[data-lit]{animation:lamp-level 1.3s linear both}
+    .coverflow-stage[data-off]{animation:lamp-level-off .7s ease-out both}
+    /* The light on the middle film: brightest at the top, under the lamp. */
+    .coverflow .show-art::before{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;mix-blend-mode:soft-light;background:radial-gradient(ellipse 85% 70% at 50% -8%,rgba(255,236,200,.95),rgba(255,214,160,.45) 45%,transparent 75%);animation:cover-light linear both;animation-timeline:--cover}
+  }
+}
+/* Same poses as before; brightness now also follows the lamp. */
+@keyframes cover-turn{
+  0%{transform:translateX(-62%) translateZ(-260px) rotateY(-56deg);filter:brightness(calc(.32 * (.35 + .65 * var(--lamp)))) saturate(.7)}
+  36%{transform:translateX(-18%) translateZ(-120px) rotateY(-50deg);filter:brightness(calc(.55 * (.35 + .65 * var(--lamp)))) saturate(.85)}
+  50%{transform:translateX(0) translateZ(40px) rotateY(0deg);filter:brightness(calc(.3 + .78 * var(--lamp))) saturate(calc(.7 + .3 * var(--lamp)))}
+  64%{transform:translateX(18%) translateZ(-120px) rotateY(50deg);filter:brightness(calc(.55 * (.35 + .65 * var(--lamp)))) saturate(.85)}
+  100%{transform:translateX(62%) translateZ(-260px) rotateY(56deg);filter:brightness(calc(.32 * (.35 + .65 * var(--lamp)))) saturate(.7)}
+}
+@keyframes cover-light{0%,30%{opacity:0}50%{opacity:calc(.75 * var(--lamp))}70%,100%{opacity:0}}
+/* The bulb's stutter (lamp-on), as light level. */
+@keyframes lamp-level{0%{--lamp:.1}7%{--lamp:1}12%{--lamp:.4}19%{--lamp:.95}25%{--lamp:.5}36%,100%{--lamp:1}}
+@keyframes lamp-level-off{from{--lamp:1}to{--lamp:.1}}
+
+/* ---------- Per-film languages and formats (BookingFlow.tsx) ---------- */
+.flow-options button{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;font-size:15px;transition:border-color .15s ease,color .15s ease,background-color .15s ease}
+.flow-options button:hover:not(:disabled):not([aria-pressed=true]){border-color:var(--brass);color:var(--brass-2)}
+.flow-options button small{font-size:12px;font-weight:400;color:var(--smoke)}
+.flow-options button[aria-pressed=true] small{color:var(--brass-2)}
+.flow-options-loading{display:flex;gap:10px;margin:28px 0}
+.flow-options-loading i{width:110px;height:50px;border:1px solid var(--line);background:linear-gradient(90deg,var(--house-2),var(--house-3),var(--house-2));background-size:200% 100%}
+@media(prefers-reduced-motion:no-preference){.flow-options-loading i{animation:flow-shimmer 1.3s ease-in-out infinite}}
+@keyframes flow-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}

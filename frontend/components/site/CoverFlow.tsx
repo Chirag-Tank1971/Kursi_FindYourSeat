@@ -1,6 +1,7 @@
 'use client';
 
 import { Children, useEffect, useRef, useState, type ReactNode } from 'react';
+import { play } from '../sound/sound';
 
 /**
  * A row of films on a lit stage: the film in the middle faces you under the
@@ -24,21 +25,58 @@ export function CoverFlow({ label, children }: { label: string; children: ReactN
   // film came from and settles (styles.css: lamp-swing). Alternating a/b
   // restarts the animation on every change.
   const previous = useRef(index);
+  /** Sets the lamp swinging; `amount` is direction and size (1 = a film change). */
+  const swing = (amount: number) => {
+    const element = stage.current;
+    if (!element) return;
+    element.style.setProperty('--swing', String(amount));
+    element.dataset.swing = element.dataset.swing === 'a' ? 'b' : 'a';
+  };
   useEffect(() => {
     const element = stage.current;
     if (!element || previous.current === index) return;
-    element.style.setProperty('--swing', index > previous.current ? '1' : '-1');
-    element.dataset.swing = element.dataset.swing === 'a' ? 'b' : 'a';
+    swing(index > previous.current ? 1 : -1);
+    play('tick');
+    play('swing');
     previous.current = index;
   }, [index]);
+
+  // The lamp's pull cord. `lit` mirrors data-lit on the stage, which the CSS
+  // lights from; `touched` means the visitor has used the cord, so the lamp
+  // stops switching itself on.
+  const cord = useRef<HTMLButtonElement>(null);
+  const cordDrag = useRef<{ y: number; pulled: number } | null>(null);
+  const touched = useRef(false);
+  const [lit, setLit] = useState(false);
+  /** The cord dips and springs back, as if pulled (styles.css: .coverflow-cord). */
+  const tug = () => {
+    const element = cord.current;
+    if (!element) return;
+    element.style.setProperty('--pull', '16px');
+    window.setTimeout(() => element.style.removeProperty('--pull'), 140);
+  };
+  const setLamp = (on: boolean) => {
+    const element = stage.current;
+    if (!element) return;
+    if (on) { element.dataset.lit = ''; delete element.dataset.off; }
+    else { delete element.dataset.lit; element.dataset.off = ''; }
+    // The pull jolts the lamp: the cord hangs on its right, so it tips that way.
+    swing(-0.6);
+    setLit(on);
+    play('lamp');
+  };
 
   // Lights up once, when the row is first well into view.
   useEffect(() => {
     const element = stage.current;
     if (!element) return;
-    if (!window.IntersectionObserver) { element.dataset.lit = ''; return; }
+    if (!window.IntersectionObserver) { element.dataset.lit = ''; setLit(true); return; }
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) { element.dataset.lit = ''; observer.disconnect(); }
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      if (touched.current) return;
+      tug();
+      setLamp(true);
     }, { threshold: 0.4 });
     observer.observe(element);
     return () => observer.disconnect();
@@ -80,7 +118,46 @@ export function CoverFlow({ label, children }: { label: string; children: ReactN
       <div className="coverflow-stage" ref={stage}>
         {/* The spotlight over the middle film: it switches on the first time
             the row comes into view (styles.css: the projector). */}
-        <div className="coverflow-lamp" aria-hidden="true"><i /></div>
+        <div className="coverflow-lamp">
+          <i aria-hidden="true" />
+          {/* Pull the cord (click, or drag it down and let go) to switch the lamp. */}
+          <button
+            ref={cord}
+            type="button"
+            className="coverflow-cord"
+            aria-label="Lamp"
+            aria-pressed={lit}
+            title={lit ? 'Pull to switch the lamp off' : 'Pull to switch the lamp on'}
+            onPointerDown={event => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              cordDrag.current = { y: event.clientY, pulled: 0 };
+              event.currentTarget.dataset.held = '';
+            }}
+            onPointerMove={event => {
+              const held = cordDrag.current;
+              if (!held) return;
+              // The cord gives, then stiffens: it stretches less the further it goes.
+              held.pulled = Math.max(0, event.clientY - held.y);
+              event.currentTarget.style.setProperty('--pull', `${Math.min(34, 34 * (1 - Math.exp(-held.pulled / 30)))}px`);
+            }}
+            onPointerUp={event => {
+              const held = cordDrag.current;
+              cordDrag.current = null;
+              delete event.currentTarget.dataset.held;
+              event.currentTarget.style.removeProperty('--pull');
+              // A drag far enough switches it; a short drag is a click (handled below).
+              if (held && held.pulled > 12) { touched.current = true; setLamp(!lit); event.currentTarget.dataset.dragged = ''; }
+            }}
+            onPointerCancel={event => { cordDrag.current = null; delete event.currentTarget.dataset.held; event.currentTarget.style.removeProperty('--pull'); }}
+            onClick={event => {
+              if (event.currentTarget.dataset.dragged !== undefined) { delete event.currentTarget.dataset.dragged; return; }
+              touched.current = true;
+              tug();
+              setLamp(!lit);
+            }}
+          />
+        </div>
         <div className="coverflow-dust" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>
         <div
           className="coverflow-track"

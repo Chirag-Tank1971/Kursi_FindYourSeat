@@ -38,7 +38,7 @@ export function MovieDetails({ id, title, poster, posterName, showtime, onChoose
   const background = image(details?.backdropPath, 'w1280');
   const cover = image(details?.posterPath || poster, 'w500');
   return <section className="film-page" aria-labelledby="film-title">
-    <div className="film-sticky" data-shown={stuck || undefined} inert={!stuck}>
+    <div className="film-sticky" data-shown={stuck || undefined} inert={!stuck} aria-hidden={!stuck}>
       <div className="film-sticky-inner">
         {cover && <img src={cover} alt="" />}
         <strong>{title}</strong>

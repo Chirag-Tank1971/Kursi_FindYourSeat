@@ -9,6 +9,7 @@ import { useSeatView } from './useSeatView';
 import { jumpTo } from './SmoothScroll';
 import { useCardTilt } from './useCardTilt';
 import { CoverFlow, centreCover } from './CoverFlow';
+import { curtains, onSoundChange, soundOn, tryStartAudio, whenAudioRuns } from '../sound/sound';
 
 export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
 export type Availability = { free: number; total: number };
@@ -85,25 +86,90 @@ type CurtainState = 'closed' | 'preparing' | 'live' | 'reveal' | 'css' | 'static
  *   reveal:    3D curtains on stage and interactive; photo without curtains behind
  *   css:       no 3D (slow or failed): the stand-ins slide open instead
  *   static:    just the photo (reduced motion, or after the css fallback)
+ *
+ * Phones, touch screens, low-core machines and Data Saver never load the 3D
+ * curtains (three.js is most of the home page's JavaScript): they go straight
+ * to the CSS curtains. `allow3d` starts false and is decided after hydration,
+ * so the server HTML and the first client render match.
  */
+function lightDevice(): boolean {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return window.matchMedia('(max-width: 640px), (pointer: coarse)').matches
+    || (navigator.hardwareConcurrency ?? 8) <= 4
+    || !!connection?.saveData;
+}
+
 function useStageCurtain() {
   const [intro] = useState(() => !curtainsOpened);
   const [state, setState] = useState<CurtainState>(intro ? 'closed' : 'preparing');
+  const [allow3d, setAllow3d] = useState(false);
+  // On arrival the curtains wait, closed, for the visitor's first click or key
+  // press: browsers keep a page silent until then, and the opening should be
+  // heard. They don't wait when sound is already allowed or switched off, and
+  // they open anyway (silently) if the visitor scrolls on or after 8 seconds.
+  const [hold, setHold] = useState(intro);
+  useEffect(() => {
+    if (!hold) return;
+    let live = true;
+    const release = () => { if (live) setHold(false); };
+    if (!soundOn()) { release(); return; }
+    // Opens the moment sound can play: straight away where the site may play
+    // sound already, else on the first click or key press.
+    const stopWaiting = whenAudioRuns(release);
+    const options = { capture: true, passive: true };
+    window.addEventListener('pointerdown', release, options);
+    window.addEventListener('keydown', release, options);
+    // The visitor scrolling on (wheel or finger), not any scroll: smooth scrolling
+    // and layout settling also fire scroll events.
+    window.addEventListener('wheel', release, options);
+    window.addEventListener('touchmove', release, options);
+    const stopListening = onSoundChange(on => { if (!on) release(); });
+    const timer = window.setTimeout(release, 8000);
+    return () => {
+      live = false;
+      window.removeEventListener('pointerdown', release, options);
+      window.removeEventListener('keydown', release, options);
+      window.removeEventListener('wheel', release, options);
+      window.removeEventListener('touchmove', release, options);
+      stopListening();
+      stopWaiting();
+      window.clearTimeout(timer);
+    };
+  }, [hold]);
   useEffect(() => {
     if (state !== 'closed' && state !== 'preparing') return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { curtainsOpened = true; setState('static'); return; }
+    if (lightDevice()) { setState(state === 'closed' ? 'css' : 'static'); return; }
+    setAllow3d(true);
     // If the 3D curtains haven't drawn in time, fall back.
     const slow = window.setTimeout(() => setState(current => (current === 'closed' ? 'css' : current === 'preparing' ? 'static' : current)), 3500);
     return () => window.clearTimeout(slow);
   }, [state]);
+  // The CSS curtains' sound, timed to their animation (curtain-left/right in
+  // styles.css: 2.4s after a 0.2s pause). The 3D curtains make their own,
+  // from their physics (StageCurtains.tsx).
   useEffect(() => {
-    if (state !== 'css') return;
+    if (state !== 'css' || hold) return;
+    const began = performance.now();
+    void tryStartAudio().then(allowed => {
+      // Normally audio is ready at once; if it was slow, play the rest of the
+      // opening in step with the curtains rather than all of it late.
+      const late = (performance.now() - began) / 1000;
+      if (allowed && late < 1.5) curtains.run(Math.max(0, 0.2 - late), 2.4 - Math.max(0, late - 0.2));
+    });
+  }, [state, hold]);
+  useEffect(() => {
+    if (state !== 'css' || hold) return;
     const done = window.setTimeout(() => { curtainsOpened = true; setState('static'); }, 3000);
     return () => window.clearTimeout(done);
-  }, [state]);
+  }, [state, hold]);
   return {
     state,
     intro,
+    allow3d,
+    /** Waiting for the first click before opening (see above). */
+    hold: hold && (state === 'closed' || state === 'live' || state === 'css'),
+    open: () => setHold(false),
     onReady: () => setState(current => (current === 'closed' ? 'live' : current === 'preparing' ? 'reveal' : current)),
     onReveal: () => { curtainsOpened = true; setState(current => (current === 'live' ? 'reveal' : current)); },
     onError: () => setState(current => (current === 'closed' || current === 'live' ? 'css' : 'static')),
@@ -168,7 +234,7 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
     return () => controller.abort();
   }, [upcomingRetry]);
 
-  if (selectedMovie && bookingFlow) return <BookingFlow title={selectedMovie.title} onBack={() => setBookingFlow(false)} error={bookingError} onChoose={async choice => { setBookingError(''); try { await onChoose(selectedMovie.show!, choice); } catch (err: unknown) { setBookingError(err instanceof Error ? err.message : 'Could not prepare the demo screening. Please try again.'); } }} />;
+  if (selectedMovie && bookingFlow) return <BookingFlow title={selectedMovie.title} movieId={selectedMovie.id} onBack={() => setBookingFlow(false)} error={bookingError} onChoose={async choice => { setBookingError(''); try { await onChoose(selectedMovie.show!, choice); } catch (err: unknown) { setBookingError(err instanceof Error ? err.message : 'Could not prepare the demo screening. Please try again.'); } }} />;
   if (selectedMovie) return <MovieDetails id={selectedMovie.id} title={selectedMovie.title} poster={selectedMovie.poster} posterName={selectedMovie.posterName}
     showtime={selectedMovie.show ? 'Choose a demo cinema and showtime' : undefined}
     onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => { clearBrowserSteps('screening'); setBookingFlow(true); jumpTo(0); } : undefined}
@@ -176,7 +242,7 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
 
   return (
     <div className="landing">
-      <section className="lobby" ref={lobby} aria-labelledby="lobby-title" data-curtain={curtain.state}>
+      <section className="lobby" ref={lobby} aria-labelledby="lobby-title" data-curtain={curtain.state} data-hold={curtain.hold || undefined}>
         <div className="lobby-track">
         <div className="lobby-stage">
         <div className="lobby-room">
@@ -214,8 +280,14 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
               <div className="photo-curtain photo-curtain-left" aria-hidden="true"><img src="/cinema-hero.webp" alt="" /></div>
               <div className="photo-curtain photo-curtain-right" aria-hidden="true"><img src="/cinema-hero.webp" alt="" /></div>
             </>}
-            {curtain.state !== 'css' && curtain.state !== 'static' && (
-              <StageCurtains intro={curtain.intro} onReady={curtain.onReady} onReveal={curtain.onReveal} onError={curtain.onError} />
+            {curtain.allow3d && curtain.state !== 'css' && curtain.state !== 'static' && (
+              <StageCurtains intro={curtain.intro} hold={curtain.hold} onReady={curtain.onReady} onReveal={curtain.onReveal} onError={curtain.onError} />
+            )}
+            {curtain.hold && (
+              <button type="button" className="curtain-cue" onClick={curtain.open}>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8h3l4-3.5v11L6 12H3z" /><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10" /></svg>
+                Start the show
+              </button>
             )}
           </div>
           <div className="seat-tag" ref={seatTag} aria-hidden="true" data-on="false" />

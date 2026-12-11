@@ -8,7 +8,7 @@
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
     "test:visual": "playwright test",
-    "test": "node --test --experimental-strip-types --no-warnings components/hall/seat-layout.test.ts"
+    "test": "node --test --experimental-strip-types --no-warnings components/hall/seat-layout.test.ts components/seats/seat-grid-nav.test.ts components/site/release-options.test.ts"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -22,6 +22,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

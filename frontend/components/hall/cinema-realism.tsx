@@ -29,6 +29,7 @@ import { LookupTexture, ToneMappingMode } from 'postprocessing';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { film as filmSound } from '../sound/sound';
 
 export const FILM_URL = '/media/sintel-trailer-480p.mp4';
 export const FILM_CREDIT = 'Film: Sintel trailer © Blender Foundation · CC BY 3.0';
@@ -248,6 +249,8 @@ export function FilmScreen({ width, height, position, still, enabled, paused }: 
     video.playsInline = true;
     video.preload = 'auto';
     videoRef.current = video;
+    // Its sound comes from the screen, heard from wherever the camera is (sound.ts).
+    filmSound.attach(video, position);
 
     const texture = new THREE.VideoTexture(video);
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -296,6 +299,7 @@ export function FilmScreen({ width, height, position, still, enabled, paused }: 
     return () => {
       live = false;
       window.clearInterval(timer);
+      filmSound.detach();
       video.pause();
       video.removeAttribute('src');
       video.load(); // release the network connection and decoder
@@ -313,7 +317,10 @@ export function FilmScreen({ width, height, position, still, enabled, paused }: 
     else void video.play().catch(() => {});
   }, [paused, film]);
 
-  useFrame((_, delta) => {
+  const facing = useMemo(() => new THREE.Vector3(), []);
+  useFrame((state, delta) => {
+    // The ears go where the camera goes.
+    filmSound.listen(state.camera.position, state.camera.getWorldDirection(facing));
     const current = light.current;
     if (!current) return;
     // Ease towards the measured values: real screen light changes quickly but

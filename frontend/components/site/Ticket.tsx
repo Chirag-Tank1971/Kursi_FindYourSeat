@@ -2,6 +2,7 @@
 
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useCardTilt } from './useCardTilt';
+import { play } from '../sound/sound';
 
 export type TicketSeat = { id: string; section: string; row: string; number: number };
 export type TicketData = {
@@ -86,6 +87,8 @@ export function Ticket({ ticket, action, printing = false, tearable = false, onS
   const canTear = tearable && status.tone === 'ok';
   useCardTilt(root, status.tone === 'ok', '.ticket');
   useEffect(() => { setTorn(canTear && tornStubs().includes(ticket.id)); }, [canTear, ticket.id]);
+  // A confirmed booking comes out of the printer, with the printer's rattle.
+  useEffect(() => { if (printing) play('print'); }, [printing]);
 
   // Side by side the stub pulls to the right; stacked (narrow) it pulls down.
   const axisOf = (el: HTMLElement) => (el.offsetTop > 4 ? 'y' : 'x');
@@ -93,6 +96,7 @@ export function Ticket({ ticket, action, printing = false, tearable = false, onS
 
   const tearOff = (from = 0) => {
     const el = stub.current;
+    play('tear');
     const done = () => { rememberTorn(ticket.id, true); setJustTorn(true); setTorn(true); };
     if (!el || reducedMotion()) { done(); return; }
     const axis = axisOf(el);

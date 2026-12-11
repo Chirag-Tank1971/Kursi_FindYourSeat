@@ -3,6 +3,9 @@ import { hallSeats, openHall } from './hall-fixture';
 import { computeHallLayout } from '../components/hall/seat-layout';
 import { PerspectiveCamera, Vector3 } from 'three';
 
+// The 3D screenshots compare the hall itself, not the 2D panels floating over it.
+const HIDE_PLAN = '.seat-plan, .seat-plan-chip { visibility: hidden !important; }';
+
 test('empty space above all four chair styles is not interactive in seated view', async ({ page }) => {
   const views = [
     { section: 'D', from: 'B', to: 'A' }, // classic
@@ -118,6 +121,7 @@ test('preview, pick and compare two seat views', async ({ page }) => {
   await hall.getByRole('button', { name: 'Pick this seat' }).click();
   await expect(hall.getByRole('button', { name: 'Remove from my seats' })).toBeVisible();
   const scene = hall.locator('canvas');
+  await page.addStyleTag({ content: HIDE_PLAN });
   await expect(scene).toHaveScreenshot('picked-seat.png', { maxDiffPixelRatio: 0.012, timeout: 45_000 });
   await hall.getByRole('button', { name: 'Pin view to compare' }).click();
   await hall.getByRole('button', { name: 'Next seat in this row' }).click();
@@ -162,6 +166,7 @@ test('phone layout keeps the seat controls inside the viewport', async ({ page }
   const hint = await hall.locator('.hall3d-hint').boundingBox();
   const legend = await hall.locator('.hall3d-legend').boundingBox();
   expect(legend!.y + legend!.height).toBeLessThanOrEqual(hint!.y);
+  await page.addStyleTag({ content: HIDE_PLAN });
   await expect(hall.locator('canvas')).toHaveScreenshot('phone-overview.png', { maxDiffPixelRatio: 0.012, timeout: 45_000 });
 });
 
@@ -197,28 +202,37 @@ test('the section switcher flies to a section, and leaving a seat returns to it'
   await expect(nav.getByRole('button', { name: 'Whole hall' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('hovering seats never resizes the 3D view (a resize used to undo the visitor\'s zoom)', async ({ page }) => {
-  for (const [width, height] of [[1366, 768], [390, 844]] as const) {
+// One test per size, each in a fresh page: run one after the other in the
+// same page, the second hall inherited the first one's state and got flaky.
+for (const [width, height] of [[1366, 768], [390, 844]] as const) {
+  test(`hovering seats never resizes the 3D view at ${width}px (a resize used to undo the visitor's zoom)`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const hall = await openHall(page);
     const canvas = hall.locator('canvas');
     await canvas.scrollIntoViewIfNeeded();
+    // A canvas starts at the browser's default 150px until the hall lays it
+    // out; measure the real size, or the test sees a "resize" that is just that.
+    await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(150);
     const box = (await canvas.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
     await page.mouse.wheel(0, -600);
     // Sweep a grid, not one line: after zooming, a single line can fall
     // between rows or along an aisle.
     await expect(async () => {
+      // Where the canvas is now: on a phone the page can still be settling
+      // its scroll after the zoom, and a stale position sweeps empty page.
+      await canvas.scrollIntoViewIfNeeded();
+      const now = (await canvas.boundingBox())!;
       for (const y of [0.55, 0.65, 0.75, 0.85])
         for (let i = 0; i <= 10; i++) {
-          await page.mouse.move(box.x + box.width * (0.25 + i * 0.05), box.y + box.height * y, { steps: 2 });
+          await page.mouse.move(now.x + now.width * (0.25 + i * 0.05), now.y + now.height * y, { steps: 2 });
           if (await hall.locator('.hall3d-tip').isVisible()) return;
         }
       throw new Error('no seat under the pointer yet');
     }).toPass({ timeout: 30_000 });
     expect((await canvas.boundingBox())!.height).toBe(box.height);
-  }
-});
+  });
+}
 
 test('clicking an available chair in the overview opens the same chair for picking', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 760 });
@@ -243,4 +257,32 @@ test('clicking an available chair in the overview opens the same chair for picki
   await expect(hall.locator('.hall3d-seatbar-info strong')).toHaveText(label);
   await hall.getByRole('button', { name: 'Pick this seat' }).click();
   await expect(page.locator('.selection-list > div')).toHaveCount(1);
+});
+
+test('the floating seat plan picks seats without leaving the 3D view', async ({ page }) => {
+  const hall = await openHall(page);
+  const plan = hall.getByRole('region', { name: 'Seat plan' });
+  await expect(plan).toBeVisible();
+  await expect(plan).toContainText('0 of 6 picked');
+  const seat = plan.locator('[data-id="A-A-1"]');
+  await seat.hover();
+  await expect(plan.locator('.seat-plan-seatname')).toContainText('A2');
+  await seat.click();
+  await expect(plan).toContainText('1 of 6 picked');
+  await expect(seat).toHaveClass(/is-mine/);
+  await expect(page.locator('.selection-list > div')).toHaveCount(1);
+  // Taken seats cannot be picked from the plan either.
+  await plan.locator('[data-id="A-A-0"]').click();
+  await expect(plan).toContainText('1 of 6 picked');
+  // "See the view" sits you in the seat; the plan marks where you are.
+  await seat.hover();
+  await plan.getByRole('button', { name: 'See the view' }).click();
+  await expect(hall.getByRole('button', { name: 'Remove from my seats' })).toBeVisible();
+  await expect(seat).toHaveClass(/is-here/);
+  await seat.click();
+  await expect(plan).toContainText('0 of 6 picked');
+  await plan.getByRole('button', { name: 'Hide the seat plan' }).click();
+  await expect(plan).toBeHidden();
+  await hall.getByRole('button', { name: 'Show the seat plan' }).click();
+  await expect(hall.getByRole('region', { name: 'Seat plan' })).toBeVisible();
 });

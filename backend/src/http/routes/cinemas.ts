@@ -2,6 +2,36 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { Pool } from 'pg';
 
+// Every language and format a film can be offered in (the frontend's
+// release-options.ts picks which ones apply to each film).
+const SCREENING_LANGUAGES = [
+  'English',
+  'Hindi',
+  'Tamil',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Marathi',
+  'Bengali',
+  'Punjabi',
+  'Gujarati',
+  'Odia',
+  'Korean',
+  'Japanese',
+  'Mandarin',
+  'Cantonese',
+  'Spanish',
+  'French',
+  'German',
+  'Italian',
+  'Portuguese',
+  'Russian',
+  'Thai',
+  'Indonesian',
+  'Turkish',
+] as const;
+const SCREENING_FORMATS = ['2D', '3D', 'IMAX', '4DX'] as const;
+
 const citySchema = z
   .string()
   .trim()
@@ -113,8 +143,8 @@ export function cinemasRouter(key?: string, db?: Pool): Router {
         eventId: z.uuid(),
         placeId: z.string().regex(/^[A-Za-z0-9_-]{5,200}$/),
         city: citySchema,
-        language: z.enum(['Hindi', 'English']),
-        format: z.enum(['2D', '3D']),
+        language: z.enum(SCREENING_LANGUAGES),
+        format: z.enum(SCREENING_FORMATS),
         showtime: z.iso.datetime({ offset: true }),
       })
       .safeParse(req.body);

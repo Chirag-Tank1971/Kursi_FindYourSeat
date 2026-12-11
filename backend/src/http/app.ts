@@ -23,6 +23,7 @@ import type { OrderProvider } from '../modules/payments/razorpay-order';
 import { requireAdmission } from '../modules/waiting-room/waiting-room';
 import { waitingRoomRouter } from './routes/waiting-room';
 import { seatStreamRouter } from './routes/seat-stream';
+import { partyRouter } from './routes/party';
 import { upcomingRouter } from './routes/upcoming';
 import { movieDetailsRouter } from './routes/movie-details';
 import { cinemasRouter } from './routes/cinemas';
@@ -90,6 +91,8 @@ export function createApp(deps: AppDeps): Express {
   });
 
   app.use(healthRouter(deps));
+  // Before the global per-IP limit: it has its own (see routes/party.ts).
+  app.use(partyRouter(deps));
   if (deps.config.ENABLE_RATE_LIMIT) {
     app.use(
       rateLimit(
@@ -106,7 +109,10 @@ export function createApp(deps: AppDeps): Express {
   app.use(upcomingRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
   app.use(movieDetailsRouter(deps.config.TMDB_READ_ACCESS_TOKEN));
   // Place searches can incur provider charges; always limit requests per IP.
-  app.use('/cinemas', rateLimit(deps.redis, 'cinema-search', 10, (req) => req.ip ?? 'unknown'));
+  app.use(
+    '/cinemas',
+    rateLimit(deps.redis, 'cinema-search', 10, (req) => req.ip ?? 'unknown'),
+  );
   app.use('/cinemas/demo-screening', requireAuth(deps.config));
   app.use(cinemasRouter(deps.config.GOOGLE_PLACES_API_KEY, deps.db));
   app.use(seatStreamRouter(deps));

@@ -50,8 +50,13 @@ export async function openHall(page: Page, live?: { heldId?: string }, confirmed
     await page.getByRole('button', { name: '18:00' }).first().click();
   }
   const hall = page.locator('.hall3d');
-  await hall.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  await expect(hall.locator('canvas')).toBeVisible();
+  // Scroll until the hall is really on screen: right after the showtime the
+  // hall is still a short loading box, then it grows and the new page's own
+  // scroll-to-top lands; a single scrollIntoView could lose that race.
+  await expect(async () => {
+    await hall.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(hall.locator('canvas')).toBeInViewport({ ratio: 0.6, timeout: 1500 });
+  }).toPass({ timeout: 30_000 });
   return hall;
 }
 

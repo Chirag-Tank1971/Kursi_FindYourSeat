@@ -77,9 +77,13 @@ jobs:
           cache-to: type=gha,mode=max
 
   frontend:
-    name: Frontend layout, build and visual checks
+    # Unit tests (seat layout, keyboard grid), types, production build, then
+    # Playwright against that build: visual snapshots of the 3D hall, keyboard
+    # and screen-reader flows, booking parties, and axe accessibility checks.
+    # Last, a Lighthouse budget (lighthouserc.json) on the home page.
+    name: Frontend - tests, accessibility, build, performance budget
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: frontend
@@ -92,11 +96,18 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: npm run typecheck
       - run: npm run build
       - run: npx playwright install chromium
       - run: npm run test:visual
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: hall-visual-diffs
+          name: playwright-results
           path: frontend/test-results
+      - run: npx -y @lhci/cli@0.15 autorun
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lighthouse-report
+          path: frontend/.lighthouseci

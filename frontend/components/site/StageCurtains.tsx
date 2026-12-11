@@ -26,6 +26,7 @@
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Component, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { curtains } from '../sound/sound';
 
 const VIEW_LEFT = -46; // canvas left edge, 4% across the frame
 const VIEW_WIDTH = 92;
@@ -366,8 +367,13 @@ type Controls = {
   dim: () => number;
 };
 
-function Scene({ controls, intro, onReady, onReveal }: { controls: Controls; intro: boolean; onReady: () => void; onReveal: () => void }) {
-  const clock = useRef({ time: 0, sim: 0, ready: false, reveal: !intro });
+function Scene({ controls, intro, hold, onReady, onReveal }: { controls: Controls; intro: boolean; hold: boolean; onReady: () => void; onReveal: () => void }) {
+  // `run` is the intro's own clock: it stands still while the curtains wait for the first click.
+  const clock = useRef({ time: 0, run: 0, sim: 0, ready: false, reveal: !intro });
+  const holding = useRef(hold);
+  holding.current = hold;
+  const atEnd = useRef([true, true]);
+  useEffect(() => () => curtains.stop(), []);
   const lights = useRef<{ base: number; light: THREE.Light }[]>([]);
   const material = useMemo(() => new THREE.MeshPhysicalMaterial({
     // Measured from the photo's curtains: a deep crimson, not a pure red
@@ -391,22 +397,37 @@ function Scene({ controls, intro, onReady, onReveal }: { controls: Controls; int
     const c = clock.current;
     const dt = Math.min(delta, 1 / 30); // a slow frame shouldn't make the cloth jump
     c.time += dt;
+    if (!holding.current) c.run += dt;
     if (!c.ready) { c.ready = true; requestAnimationFrame(onReady); }
-    if (!c.reveal && c.time >= REVEAL_AT) { c.reveal = true; onReveal(); }
+    if (!c.reveal && c.run >= REVEAL_AT) { c.reveal = true; onReveal(); }
     // The lights on the curtains go down with the house lights.
     const level = 1 - controls.dim() * 0.6;
     for (const { base, light } of lights.current) light.intensity = base * level;
-    const introRunning = intro && c.time < HOLD + RUN;
+    const introRunning = intro && c.run < HOLD + RUN;
+    const before = controls.drapes.map(d => d.span);
     c.sim += dt;
     while (c.sim >= STEP) {
       c.sim -= STEP;
       for (const drape of controls.drapes) {
-        const scripted = introRunning ? drape.spec.closed + (drape.spec.open - drape.spec.closed) * railEase((c.time - HOLD) / RUN) : null;
+        const scripted = introRunning ? drape.spec.closed + (drape.spec.open - drape.spec.closed) * railEase((c.run - HOLD) / RUN) : null;
         drape.moveRail(STEP, scripted);
         drape.step(STEP, c.time, controls.pointer, 0.55);
       }
     }
     for (const drape of controls.drapes) drape.blend(c.sim / STEP);
+    // The sound follows the cloth: how far each curtain's rail moved this
+    // frame (not spanVelocity: during the scripted intro only the first step
+    // of a frame moves), a hand brushing through it, and a curtain hitting the
+    // end of its rail (sound.ts).
+    const ends = controls.drapes.map(d => d.span <= d.spec.open + 0.01 || d.span >= d.spec.closed - 0.01);
+    const pointer = controls.pointer;
+    curtains.update(
+      controls.drapes.map((d, i) => (d.span - before[i]!) / dt),
+      pointer.inside ? Math.hypot(pointer.vx, pointer.vy) : 0,
+      ends.map((end, i) => end && !atEnd.current[i]),
+      dt,
+    );
+    atEnd.current = ends;
   });
 
   return (
@@ -432,9 +453,11 @@ class Guard extends Component<{ onError: () => void; children: ReactNode }, { fa
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export default function StageCurtains({ intro, onReady, onReveal, onError }: {
+export default function StageCurtains({ intro, hold = false, onReady, onReveal, onError }: {
   /** Run the curtains open on arrival; otherwise they start open. */
   intro: boolean;
+  /** Keep them closed (waiting for the first click) until this turns false. */
+  hold?: boolean;
   onReady: () => void;
   onReveal: () => void;
   onError: () => void;
@@ -537,7 +560,7 @@ export default function StageCurtains({ intro, onReady, onReveal, onError }: {
             gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
             onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
           >
-            <Scene controls={controls} intro={intro} onReady={onReady} onReveal={onReveal} />
+            <Scene controls={controls} intro={intro} hold={hold} onReady={onReady} onReveal={onReveal} />
           </Canvas>
         </Guard>
       </div>

@@ -8,9 +8,14 @@ import { Dashboard } from '../components/site/Dashboard';
 import { type Availability, Landing } from '../components/site/Landing';
 import { Ticket } from '../components/site/Ticket';
 import { HoldTimer } from '../components/site/HoldTimer';
+import { SeatGrid } from '../components/seats/SeatGrid';
+import { PartyBar } from '../components/party/PartyBar';
+import { newPartyId, partyLink, useParty } from '../components/party/useParty';
 import { jumpTo, SmoothScroll } from '../components/site/SmoothScroll';
 import type { DemoChoice } from '../components/site/BookingFlow';
 import { clearBrowserSteps, useBrowserStep } from '../components/site/useBrowserStep';
+import { play } from '../components/sound/sound';
+import { SoundToggle } from '../components/sound/SoundToggle';
 
 // Three.js needs the browser (WebGL), and it is the heaviest part of the app:
 // load it only on the booking page and never during the server render.
@@ -103,6 +108,10 @@ export default function Home() {
   const [seatNotice, setSeatNotice] = useState('');
   const [view, setView] = useState<'3d' | 'list'>('3d');
   const [webgl, setWebgl] = useState(true);
+  // Booking together: the party you are in (for one show), and the seat you
+  // are looking at, which the party sees live.
+  const [party, setParty] = useState<{ id: string; eventId: string } | null>(null);
+  const [looking, setLooking] = useState<string | null>(null);
   const showSeatList = useCallback(() => { setWebgl(false); setView('list'); }, []);
   const holdKey = useRef('');
   const paymentKey = useRef('');
@@ -182,7 +191,41 @@ export default function Home() {
   }, [booking]);
 
   const chosen = useMemo(() => seats.filter((seat) => selected.includes(seat.id)), [seats, selected]);
-  const sections = useMemo(() => [...new Set(seats.map((seat) => seat.section))], [seats]);
+  const partyHere = party && event?.id === party.eventId ? party : null;
+  // What the party sees of you: your picks, or once held, your booked seats.
+  const sharedPicks = useMemo(() => booking ? booking.seats.map((seat) => seat.id) : selected, [booking, selected]);
+  const partyRoom = useParty({ eventId: partyHere?.eventId ?? null, partyId: partyHere?.id ?? null, token, picks: sharedPicks, looking });
+  // A soft chime when a friend joins the party (not for people already there when you arrive).
+  const friendCount = useRef(-1); // -1: no live snapshot seen yet
+  useEffect(() => {
+    if (partyRoom.status !== 'live') { if (!partyRoom.active) friendCount.current = -1; return; }
+    const count = partyRoom.others.length;
+    if (friendCount.current >= 0 && count > friendCount.current) play('join');
+    friendCount.current = count;
+  }, [partyRoom.others.length, partyRoom.status, partyRoom.active]);
+  // Opened from an invite link (?show=…&party=…): open that show and join.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const show = params.get('show');
+    const id = params.get('party');
+    if (!show || !id || !/^[\w-]{1,64}$/.test(show) || !/^[A-Za-z0-9_-]{16,40}$/.test(id)) return; // the API checks both properly
+    setParty({ id, eventId: show });
+    api<Event>(`/events/${show}`)
+      .then((item) => { chooseEvent(item); setParty({ id, eventId: show }); })
+      .catch(() => { setParty(null); setError('That invite link is for a show that is no longer available.'); });
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const startParty = () => {
+    if (!event) return;
+    const id = newPartyId();
+    setParty({ id, eventId: event.id });
+    window.history.replaceState(window.history.state, '', `?show=${event.id}&party=${id}`);
+  };
+  const leaveParty = () => {
+    setParty(null);
+    if (window.location.search) window.history.replaceState(window.history.state, '', window.location.pathname);
+  };
   const categories = useMemo(() => [...new Set(seats.map((seat) => seat.category || 'classic'))].sort((a, b) => ['classic', 'prime', 'premium', 'recliner', 'wheelchair', 'companion'].indexOf(a) - ['classic', 'prime', 'premium', 'recliner', 'wheelchair', 'companion'].indexOf(b)).map((category) => {
     const prices = seats.filter((seat) => (seat.category || 'classic') === category).map((seat) => seat.pricePaise);
     return { category, min: Math.min(...prices), max: Math.max(...prices) };
@@ -279,11 +322,18 @@ export default function Home() {
     if (!event || booking || ids.length > event.maxSeatsPerBooking) return;
     if (!ids.every(id => seats.some(seat => seat.id === id && seat.state === 'available'))) return;
     holdKey.current = '';
+    play('pick');
     setSelected(ids);
   };
-  const toggle = (seat: Seat) => { if (seat.state !== 'available' || booking) return; setSelected((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : current.length < (event?.maxSeatsPerBooking || 6) ? [...current, seat.id] : current); holdKey.current = ''; };
+  const toggle = (seat: Seat) => {
+    const friend = partyRoom.others.find((member) => member.picks.includes(seat.id));
+    if (friend && !selected.includes(seat.id)) { play('blocked'); setSeatNotice(`${friend.name} has chosen ${seat.row}${seat.number}. Pick a seat next to them instead.`); return; }
+    if (seat.state !== 'available' || booking) { play('blocked'); return; }
+    const limit = event?.maxSeatsPerBooking || 6;
+    play(selected.includes(seat.id) ? 'unpick' : selected.length < limit ? 'pick' : 'blocked');
+    setSelected((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : current.length < limit ? [...current, seat.id] : current); holdKey.current = ''; };
   const activeBooking = !!booking && ['HELD', 'PAYMENT_PENDING'].includes(booking.status) && remaining > 0;
-  const leaveEvent = () => { if (activeBooking) return; clearBrowserSteps('movie', 'screening'); sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
+  const leaveEvent = () => { if (activeBooking) return; leaveParty(); clearBrowserSteps('movie', 'screening'); sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
 
   const step = booking?.status === 'CONFIRMED' ? 3 : booking ? 2 : 1;
   const showList = () => { leaveEvent(); setPendingScreening(null); setPage('home'); setError(''); requestAnimationFrame(() => { const shows = document.getElementById('shows'); if (shows) jumpTo(shows.getBoundingClientRect().top + window.scrollY); }); };
@@ -292,6 +342,7 @@ export default function Home() {
     <header className="topbar">
       <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); jumpTo(0); }} disabled={activeBooking} aria-label="Kursi home"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></button>
       <nav className="top-actions" aria-label="Account">
+        <SoundToggle />
         <button className="nav-link" disabled={activeBooking} onClick={showList}>Shows</button>
         {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { clearBrowserSteps('movie', 'screening'); localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
           : <><button className="nav-link" aria-current={page === 'login' ? 'page' : undefined} onClick={() => { setPage('login'); setError(''); }}>Log in</button><button className="btn btn-outline nav-signup" onClick={() => { setPage('signup'); setError(''); }}>Create account</button></>}
@@ -369,6 +420,8 @@ export default function Home() {
                   </div>
                 </div>
               </div>
+              <PartyBar active={!!partyHere} status={partyRoom.status} members={partyRoom.members} selfId={partyRoom.self?.id ?? null}
+                onStart={startParty} onLeave={leaveParty} link={partyHere ? partyLink(partyHere.eventId, partyHere.id) : null} />
               <div className="category-strip" aria-label="Seat categories">
                 {categories.map(({ category, min, max }) => (
                   <div key={category} className="category-item"><strong><i style={{ background: categoryColor(category) }} />{categoryLabel(category)}</strong><span>{min === max ? money(min) : `${money(min)} to ${money(max)}`}</span></div>
@@ -378,33 +431,15 @@ export default function Home() {
                 seats.length === 0 ? <div className="hall3d hall3d-loading">Loading seatsâ€¦</div> : (
                   <VisibleHall key={event.id} onUnavailable={showSeatList}>
                     <Hall3DBoundary onError={showSeatList}>
-                      <Hall3D seats={seats} selectedIds={selected} ownSeatIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} onGroup={pickGroup} formatPrice={money} showSeat={hallSeat} />
+                      <Hall3D seats={seats} selectedIds={selected} ownSeatIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} onGroup={pickGroup} formatPrice={money} showSeat={hallSeat} party={partyRoom.others} onLook={setLooking} />
                     </Hall3DBoundary>
                   </VisibleHall>
                 )
               ) : (
                 <>
                   <div className="legend"><span><i className="legend-available" /> Available</span><span><i className="legend-selected" /> Chosen</span><span><i className="legend-unavailable" /> Taken</span></div>
-                  <div className="stage">Screen</div>
-                  <div className="seat-map">
-                    {seats.length === 0 ? <div className="empty">Loading seatsâ€¦</div> : sections.map((section) => (
-                      <div className="seat-section" key={section}>
-                        <div className="seat-section-head"><strong>Section {section}</strong><span>{money(seats.find((s) => s.section === section)?.pricePaise || 0)} per seat</span></div>
-                        {[...new Set(seats.filter((s) => s.section === section).map((s) => s.row))].map((row) => (
-                          <div className="seat-row" key={row}>
-                            <span className="row-label">{row}</span>
-                            <span className="row-category">{categoryLabel(seats.find((seat) => seat.section === section && seat.row === row)?.category || 'classic')}</span>
-                            <div className="seat-list">
-                              {seats.filter((s) => s.section === section && s.row === row).map((seat) => (
-                                <button key={seat.id} className={`seat ${seat.state !== 'available' ? 'unavailable' : ''} ${selected.includes(seat.id) ? 'selected' : ''}`} disabled={seat.state !== 'available' || !!booking}
-                                  aria-label={`${categoryLabel(seat.category || 'classic')}, section ${section}, row ${row}, seat ${seat.number}, ${seat.state === 'available' ? 'available' : 'taken'}`} aria-pressed={selected.includes(seat.id)} onClick={() => toggle(seat)}>{seat.number}</button>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+                  <div className="stage" aria-hidden="true">Screen</div>
+                  <SeatGrid seats={seats} selectedIds={selected} ownIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} formatPrice={money} party={partyRoom.others} onLook={setLooking} />
                 </>
               )}
             </div>
@@ -475,6 +510,6 @@ export default function Home() {
         )}
       </section>
     )}
-    <footer className="site-footer"><span className="footer-logo"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></span><p>Kursi is a demo booking system. Payments are simulated and no money is taken.</p></footer>
+    <footer className="site-footer"><span className="footer-logo"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></span><p>Kursi is a demo booking system. Payments are simulated and no money is taken.</p><a className="footer-link" href="/how-its-built">How it&rsquo;s built</a></footer>
   </main>;
 }

@@ -28,6 +28,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { SeatPlan } from './SeatPlan';
+import type { PartyMember } from '../party/types';
 import { bestViewZone, computeHallLayout, findTogether, groupScore, seatScore, HALL, SCORE, type HallLayout, type SeatPlacement, type SeatScore } from './seat-layout';
 import { categoryColor, categoryLabel } from './seat-category';
 import {
@@ -89,6 +91,10 @@ export interface Hall3DProps {
    * request.
    */
   showSeat?: { id: string; at: number } | null;
+  /** Friends choosing with you (booking party): their picks and where they look. */
+  party?: PartyMember[];
+  /** The seat you are looking at (pointing at, or viewing from), for the party. */
+  onLook?: (seatId: string | null) => void;
 }
 
 const ACTION = CameraControlsImpl.ACTION;
@@ -991,6 +997,61 @@ function PickMarkers({ yours, suggested, layout, focused, seats }: {
 }
 
 /**
+ * Friends in your booking party. Each friend's picks get a column of light in
+ * their colour with their name over it (constant size on screen, like your
+ * own seats), and the seat they are pointing at right now gets a small
+ * floating tag, so you can watch the group look around the hall together.
+ */
+function PartyMarkers({ party, layout, focused, seats }: { party: PartyMember[]; layout: HallLayout; focused: string | null; seats: HallSeat[] }) {
+  const beacon = useMemo(() => ({ texture: makeBeaconTexture(), geometry: new THREE.CylinderGeometry(0.22, 0.22, BEACON_HEIGHT, 16, 1, true) }), []);
+  useEffect(() => () => { beacon.texture.dispose(); beacon.geometry.dispose(); }, [beacon]);
+  // One tag per (friend, seat) and one "looking" tag per friend. Keyed by
+  // text and colour, so moving a cursor reuses tags instead of redrawing.
+  const tagKey = party.map(member => `${member.name}|${member.color}|${member.picks.join('.')}`).join(',');
+  const tags = useMemo(() => {
+    const result = new Map<string, ReturnType<typeof makeLabelTexture>>();
+    for (const member of party) {
+      result.set(`look:${member.id}`, makeLabelTexture(`◉ ${member.name}`, member.color));
+      // One name tag per friend, over their first seat, listing them all:
+      // tags on neighbouring seats would sit on top of each other.
+      const labels = member.picks.flatMap(id => { const seat = seats.find(item => item.id === id); return seat ? [`${seat.row}${seat.number}`] : []; });
+      if (labels.length) result.set(`pick:${member.id}:${member.picks[0]}`, makeLabelTexture(`${member.name} ${labels.join(' ')}`, member.color));
+    }
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tagKey, layout, seats.length]);
+  useEffect(() => () => { for (const tag of tags.values()) tag.texture.dispose(); }, [tags]);
+  if (focused) return null; // in a seat view the markers would fill the screen
+
+  return <>{party.flatMap(member => {
+    const nodes = member.picks.flatMap(id => {
+      const seat = layout.seats.get(id);
+      const tag = tags.get(`pick:${member.id}:${id}`);
+      if (!seat) return [];
+      const [x, y, z] = seat.position;
+      const height = 0.04;
+      return [<group key={`${member.id}:${id}`}>
+        <mesh geometry={beacon.geometry} position={[x, y + PIP_HEIGHT + BEACON_HEIGHT / 2 + 0.25, z]} raycast={() => null} renderOrder={2}>
+          <meshBasicMaterial map={beacon.texture} color={member.color} transparent opacity={0.75} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} fog={false} />
+        </mesh>
+        {tag && <sprite position={[x, y + PIP_HEIGHT + 0.75, z]} center={new THREE.Vector2(0.5, 0)} scale={[height * tag.aspect, height, 1]} raycast={() => null} renderOrder={3}>
+          <spriteMaterial map={tag.texture} sizeAttenuation={false} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+        </sprite>}
+      </group>];
+    });
+    const looking = member.looking ? layout.seats.get(member.looking) : undefined;
+    const look = tags.get(`look:${member.id}`);
+    if (looking && look && !member.picks.includes(member.looking!)) {
+      const height = 0.032;
+      nodes.push(<sprite key={`${member.id}:look`} position={[looking.eye[0], looking.eye[1] + 0.32, looking.eye[2]]} center={new THREE.Vector2(0.5, 0)} scale={[height * look.aspect, height, 1]} raycast={() => null} renderOrder={4}>
+        <spriteMaterial map={look.texture} sizeAttenuation={false} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+      </sprite>);
+    }
+    return nodes;
+  })}</>;
+}
+
+/**
  * Where each seat category begins: a pair of thin inlay lines set into the
  * carpet in front of its first row (always there, like real carpet), and a
  * sign per category (overview only). Together with the tinted aisle step
@@ -1567,7 +1628,7 @@ function ScoreHow() {
   );
 }
 
-export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxSeats, onToggle, onGroup, formatPrice, showSeat }: Hall3DProps) {
+export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxSeats, onToggle, onGroup, formatPrice, showSeat, party = [], onLook }: Hall3DProps) {
   // Stable order so instance index i always means the same seat.
   const ordered = useMemo(
     () => [...seats].sort((a, b) => a.section.localeCompare(b.section) || a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number),
@@ -1619,6 +1680,7 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
   // Middle of the hall, for the haze (see HallHaze).
   const hallCentre = useMemo(() => new THREE.Vector3(0, 2, layout.backZ / 2), [layout]);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const indexOf = useMemo(() => new Map(ordered.map((seat, i) => [seat.id, i])), [ordered]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const priorSeats = useRef(ordered);
   const [arrivals, setArrivals] = useState<ReadonlyMap<string, number>>(new Map());
@@ -1777,6 +1839,9 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
   const hoverSeat = hoverIndex !== null && !focusedId ? ordered[hoverIndex] : undefined;
   const hoverPlacement = hoverSeat ? layout.seats.get(hoverSeat.id) : undefined;
   const hoverScore = hoverPlacement ? seatScore(layout, hoverPlacement) : null;
+  // Tell the party which seat you are looking at: the one you sit in, else the one you point at.
+  const lookingAt = focusedId ?? hoverSeat?.id ?? null;
+  useEffect(() => { onLook?.(lookingAt); }, [lookingAt, onLook]);
 
   // Neighbours in the same row, for "previous / next seat".
   const rowMates = focusedSeat ? ordered.filter((s) => s.section === focusedSeat.section && s.row === focusedSeat.row) : [];
@@ -1803,6 +1868,7 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
   if (focusedSeat) {
     if (own.has(focusedSeat.id)) blocked = 'This seat is in your booking.';
     else if (!canSelect) blocked = 'You already have seats on hold. Release them to pick different ones.';
+    else if (party.some((member) => member.picks.includes(focusedSeat.id)) && !selected.has(focusedSeat.id)) blocked = `${party.find((member) => member.picks.includes(focusedSeat.id))!.name} has chosen this seat.`;
     else if (focusedSeat.state !== 'available') blocked = 'Someone else has this seat.';
     else if (atLimit && !selected.has(focusedSeat.id)) blocked = `You can pick up to ${maxSeats} seats per booking.`;
   }
@@ -1833,6 +1899,7 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         <Auditorium layout={layout} rowCategories={rowCategories} seated={!!focusedId} filmEnabled={!reducedMotion} filmPaused={!visible} />
         <CategoryBands seats={ordered} layout={layout} hidden={!!focusedSeat} />
         <PickMarkers yours={marked} suggested={suggestion} layout={layout} focused={focusedId} seats={ordered} />
+        <PartyMarkers party={party} layout={layout} focused={focusedId} seats={ordered} />
         <SeatInstances
           suggested={suggestedIds}
           best={bestZone}
@@ -1855,6 +1922,22 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         <Audience spots={audienceSpots} frozen={reducedMotion} />
         <CinemaEffects quality={mobile ? 'standard' : quality} compact={mobile} focus={focusedPlacement ? screenFocus : null} />
       </Canvas>
+      <SeatPlan
+        seats={ordered}
+        layout={layout}
+        best={bestZone}
+        selected={selected}
+        own={own}
+        party={party}
+        focusedId={focusedId}
+        hoverId={hoverIndex !== null ? ordered[hoverIndex]?.id ?? null : null}
+        maxSeats={maxSeats}
+        formatPrice={formatPrice}
+        compact={mobile}
+        onHover={(id) => setHoverIndex(id ? indexOf.get(id) ?? null : null)}
+        onPick={onToggle}
+        onView={(seat) => setFocusedId(seat.id)}
+      />
       </div>
       {/* Over the left of the view on wide halls; its own strip above the view on narrow ones. */}
       {!focusedId && <nav className="hall3d-areas" aria-label="Go to a section">
