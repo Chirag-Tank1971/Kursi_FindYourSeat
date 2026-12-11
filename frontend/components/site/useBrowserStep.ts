@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { jumpTo } from './SmoothScroll';
 
 const namespace = 'kursiNavigation';
 export function clearBrowserSteps(...keys: string[]) {
@@ -12,7 +13,7 @@ export function clearBrowserSteps(...keys: string[]) {
 /** Record screens, replace edits within a screen, and restore Back/Forward snapshots.
  * Preserve Next's own history metadata. Never put credentials in snapshots.
  */
-export function useBrowserStep<T>(key: string, screen: string, value: T, restore: (value: T) => void) {
+export function useBrowserStep<T>(key: string, screen: string, value: T, restore: (value: T) => void, { scrollTop = true }: { scrollTop?: boolean } = {}) {
   const serialized = JSON.stringify({ screen, value });
   const previous = useRef<string | null>(null);
   const restoreRef = useRef(restore);
@@ -39,6 +40,6 @@ export function useBrowserStep<T>(key: string, screen: string, value: T, restore
     const push = previous.current !== null && JSON.parse(previous.current).screen !== entry.screen;
     previous.current = serialized;
     window.history[push ? 'pushState' : 'replaceState']({ ...window.history.state, [namespace]: { ...entries, [key]: entry } }, '');
-    if (push) window.scrollTo({ top: 0 });
-  }, [key, serialized]);
+    if (push && scrollTop) jumpTo(0);
+  }, [key, serialized, scrollTop]);
 }

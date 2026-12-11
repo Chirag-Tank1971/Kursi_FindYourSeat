@@ -55,7 +55,7 @@ export function Dashboard({ name, bookings, loading, error, busy, onOpen, onFind
           <section className="ticket-group" aria-labelledby="upcoming-title">
             <h2 id="upcoming-title">Coming up <span>{upcoming.length}</span></h2>
             {upcoming.length ? (
-              <div className="ticket-list">{upcoming.map((item) => <Ticket key={item.id} ticket={item} action={action(item)} />)}</div>
+              <div className="ticket-list">{upcoming.map((item) => <Ticket key={item.id} ticket={item} action={action(item)} tearable />)}</div>
             ) : (
               <p className="ticket-none">Nothing booked ahead. <button className="link-button" onClick={onFindShow}>See what&apos;s showing</button></p>
             )}
@@ -63,7 +63,7 @@ export function Dashboard({ name, bookings, loading, error, busy, onOpen, onFind
           {past.length > 0 && (
             <section className="ticket-group is-past" aria-labelledby="past-title">
               <h2 id="past-title">Past and released <span>{past.length}</span></h2>
-              <div className="ticket-list">{past.map((item) => <Ticket key={item.id} ticket={item} action={action(item)} />)}</div>
+              <div className="ticket-list">{past.map((item) => <Ticket key={item.id} ticket={item} action={action(item)} tearable />)}</div>
             </section>
           )}
         </>

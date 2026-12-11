@@ -1442,9 +1442,19 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
     previous.current = { focused, region, layout, reducedMotion };
     if (onlyResized && (focused || userMoved.current)) return;
     userMoved.current = false;
-    const animate = !first.current && !reducedMotion;
+    // Arriving: the very first overview flies in from high up and off to one
+    // side, so the hall "opens" rather than just appearing.
+    const arriving = first.current && !reducedMotion && !focused && !region;
+    const animate = (!first.current || arriving) && !reducedMotion;
     first.current = false;
     const pose = focused ? seatPose(layout, focused) : region ? sectionPose(layout, aspect, region, leftInset) : overviewPose(layout, aspect, leftInset);
+    if (arriving) {
+      const offset = pose.position.clone().sub(pose.target);
+      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.6).multiplyScalar(1.9);
+      offset.y += layout.ceilingY * 2;
+      const start = pose.target.clone().add(offset);
+      void c.setLookAt(...start.toArray(), ...pose.target.toArray(), false);
+    }
 
     // Loosen limits during the flight, so they can't bend the path.
     c.minDistance = 0;
@@ -1453,7 +1463,7 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
     c.maxAzimuthAngle = Infinity;
     c.minPolarAngle = 0;
     c.maxPolarAngle = Math.PI;
-    c.smoothTime = 0.6;
+    c.smoothTime = arriving ? 1.15 : 0.6;
 
     if (focused) {
       // Seated: look around only; no zoom, no sliding out of the seat.
@@ -1480,6 +1490,7 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
       .setLookAt(...pose.position.toArray(), ...pose.target.toArray(), animate)
       .then(() => {
         if (flight !== flights.current) return;
+        c.smoothTime = 0.6;
         if (focused) {
           const distance = pose.position.distanceTo(pose.target);
           c.minDistance = c.maxDistance = distance;
@@ -1487,8 +1498,10 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
           c.maxPolarAngle = 2.2;
         } else {
           c.minDistance = 6;
-          // Never less than the fitted start, or the camera would snap in.
-          c.maxDistance = Math.max(layout.backZ + 40, pose.position.distanceTo(pose.target) * 1.4);
+          // The fitted view is already the whole hall: zooming further out
+          // only shrinks it into a speck (easy to do by accident while
+          // scrolling the page), so out stops just past it.
+          c.maxDistance = pose.position.distanceTo(pose.target) * 1.08;
           // Limits relative to where the overview starts.
           c.minAzimuthAngle = c.azimuthAngle - 1.1;
           c.maxAzimuthAngle = c.azimuthAngle + 1.1;
@@ -1737,13 +1750,8 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-  useEffect(() => {
-    if (!full) return;
-    // Stop the page behind from scrolling while the hall covers it.
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previous; };
-  }, [full]);
+  // The page behind stops scrolling while the hall covers it: done in CSS
+  // (body:has(.hall3d.is-full) in styles.css), so it can never get stuck on.
 
   useEffect(() => {
     if (!focusedId && !area && !full) return;

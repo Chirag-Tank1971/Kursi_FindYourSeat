@@ -7,6 +7,8 @@ import { AccountPage, type AccountMode, type AccountValues } from '../components
 import { Dashboard } from '../components/site/Dashboard';
 import { type Availability, Landing } from '../components/site/Landing';
 import { Ticket } from '../components/site/Ticket';
+import { HoldTimer } from '../components/site/HoldTimer';
+import { jumpTo, SmoothScroll } from '../components/site/SmoothScroll';
 import type { DemoChoice } from '../components/site/BookingFlow';
 import { clearBrowserSteps, useBrowserStep } from '../components/site/useBrowserStep';
 
@@ -209,7 +211,7 @@ export default function Home() {
       catch { setError('Signed in, but the demo screening could not be opened. Please choose a time again.'); }
       finally { setPendingScreening(null); }
     }
-    window.scrollTo({ top: 0 });
+    jumpTo(0);
   };
   const resumeBooking = (item: { id: string; eventId: string }) => run(async () => {
     const selectedEvent = events.find(event => event.id === item.eventId) ?? await api<Event>(`/events/${item.eventId}`);
@@ -230,7 +232,7 @@ export default function Home() {
   const chooseEvent = (item: Event) => { setJustConfirmed(false); setEvent(item); setSeats([]); setSelected([]); setSeatNotice(''); setWaiting(null); setBooking(null); setOrder(null); setError(''); holdKey.current = ''; paymentKey.current = ''; checkoutKey.current = ''; };
   const prepareScreening = async (item: Event, choice: DemoChoice, accessToken: string) => {
     const screening = await api<{ eventId: string }>('/cinemas/demo-screening', { method: 'POST', headers: { authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ eventId: item.id, placeId: choice.cinema.id, city: choice.cinema.city, language: choice.language, format: choice.format, showtime: choice.showtime }) });
-    const selected = await api<Event>(`/events/${screening.eventId}`); chooseEvent(selected); window.scrollTo({ top: 0 });
+    const selected = await api<Event>(`/events/${screening.eventId}`); chooseEvent(selected); jumpTo(0);
   };
   const join = () => run(async () => { if (!event) return; setWaiting(await api<Waiting>(`/events/${event.id}/waiting-room/join`, { method: 'POST', headers: auth })); });
   const hold = () => run(async () => {
@@ -284,10 +286,11 @@ export default function Home() {
   const leaveEvent = () => { if (activeBooking) return; clearBrowserSteps('movie', 'screening'); sessionStorage.removeItem('kursi-booking'); setEvent(null); setBooking(null); setOrder(null); };
 
   const step = booking?.status === 'CONFIRMED' ? 3 : booking ? 2 : 1;
-  const showList = () => { leaveEvent(); setPendingScreening(null); setPage('home'); setError(''); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); };
+  const showList = () => { leaveEvent(); setPendingScreening(null); setPage('home'); setError(''); requestAnimationFrame(() => { const shows = document.getElementById('shows'); if (shows) jumpTo(shows.getBoundingClientRect().top + window.scrollY); }); };
   return <main className={`shell page-${event && page === 'home' ? 'booking' : page}`}>
+    <SmoothScroll />
     <header className="topbar">
-      <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); window.scrollTo({ top: 0 }); }} disabled={activeBooking} aria-label="Kursi home"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></button>
+      <button className="wordmark" onClick={() => { leaveEvent(); setPage('home'); jumpTo(0); }} disabled={activeBooking} aria-label="Kursi home"><img src="/kursi-mark.svg" alt="" className="brand-mark" />kursi<span className="brand-dot" aria-hidden="true">.</span></button>
       <nav className="top-actions" aria-label="Account">
         <button className="nav-link" disabled={activeBooking} onClick={showList}>Shows</button>
         {token ? <><button className="nav-link" aria-current={page === 'dashboard' ? 'page' : undefined} disabled={activeBooking} onClick={() => { setPage('dashboard'); setError(''); }}>My bookings</button><button className="nav-link" disabled={activeBooking} onClick={() => { clearBrowserSteps('movie', 'screening'); localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-booking'); setToken(''); setDisplayName(''); setBooking(null); setEvent(null); setHistory([]); setPage('home'); restored.current = false; }}>Sign out</button></>
@@ -300,14 +303,14 @@ export default function Home() {
       <Dashboard name={displayName} bookings={history} loading={historyLoading} error={error} busy={busy} onOpen={resumeBooking} onFindShow={showList} />
     ) : !event ? (
       <Landing shows={events} availability={availability} loading={loading} error={error} onRetry={() => { setLoading(true); void loadEvents(); }} onChoose={async (item, choice) => {
-        if (!token) { setPendingScreening({ item: item as Event, choice }); setPage('login'); window.scrollTo({ top: 0 }); return; }
+        if (!token) { setPendingScreening({ item: item as Event, choice }); setPage('login'); jumpTo(0); return; }
         try {
           await prepareScreening(item as Event, choice, token);
         } catch (err) {
           if (err instanceof ApiError && err.status === 401) {
             localStorage.removeItem('kursi-session'); sessionStorage.removeItem('kursi-session');
             setToken(''); setDisplayName(''); restored.current = false;
-            setPendingScreening({ item: item as Event, choice }); setPage('login'); window.scrollTo({ top: 0 }); return;
+            setPendingScreening({ item: item as Event, choice }); setPage('login'); jumpTo(0); return;
           }
           throw err;
         }
@@ -432,7 +435,7 @@ export default function Home() {
                       <div className="total"><span>Total</span><strong>{money(booking.amountPaise)}</strong></div>
                       {remaining > 0 ? (
                         <>
-                          <div className="timer" role="timer" aria-live="off">Held for you for <strong>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</strong></div>
+                          <HoldTimer remaining={remaining} expiresAt={booking.expiresAt} />
                           {!order ? (
                             <button className="btn btn-brass wide" disabled={busy} onClick={startPayment}>Continue to payment</button>
                           ) : (

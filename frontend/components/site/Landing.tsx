@@ -1,9 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { type CSSProperties, startTransition, useEffect, useLayoutEffect, useRef, useState, ViewTransition } from 'react';
 import { MovieDetails } from './MovieDetails';
 import { BookingFlow, type DemoChoice } from './BookingFlow';
 import { clearBrowserSteps, useBrowserStep } from './useBrowserStep';
+import { useSeatView } from './useSeatView';
+import { jumpTo } from './SmoothScroll';
+import { useCardTilt } from './useCardTilt';
+import { CoverFlow, centreCover } from './CoverFlow';
 
 export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
 export type Availability = { free: number; total: number };
@@ -43,20 +48,68 @@ function useHouseLights() {
   return lobby;
 }
 
-/** The show list catches the beam once, when it first comes into view. */
-function useBeamPass() {
-  const list = useRef<HTMLDivElement>(null);
+/**
+ * Dust in the projector beam: fixed, scattered positions (the same on server
+ * and browser) inside the beam's cone, each mote drifting on its own clock.
+ */
+const DUST: CSSProperties[] = Array.from({ length: 16 }, (_, i) => {
+  const rand = (n: number) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
+  // % down the frame: in the dark air between the projector and the top of the
+  // screen (13.6%), where dust catches the light; lower down the screen is behind it.
+  const y = -1 + rand(1) * 14;
+  const spread = 5 + (Math.max(0, y) / 53) * 21; // the cone widens towards the screen
+  return {
+    '--x': `${(50 + (rand(2) * 2 - 1) * spread * 0.85).toFixed(2)}%`,
+    '--y': `${y.toFixed(2)}%`,
+    '--size': `${(1.2 + rand(3) * 2.2).toFixed(2)}px`,
+    '--drift': `${(14 + rand(4) * 16).toFixed(1)}s`,
+    '--delay': `${(-rand(5) * 30).toFixed(1)}s`,
+    '--dx': `${((rand(6) * 2 - 1) * 2.4).toFixed(2)}cqi`,
+    '--dy': `${(-1 - rand(7) * 2.5).toFixed(2)}cqi`,
+  } as CSSProperties;
+});
+
+/** Three.js is only fetched for the curtain run, never on the server. */
+const StageCurtains = dynamic(() => import('./StageCurtains'), { ssr: false });
+
+/** The curtains run open once per page load, not every time you come back to the list. */
+let curtainsOpened = false;
+
+type CurtainState = 'closed' | 'preparing' | 'live' | 'reveal' | 'css' | 'static';
+
+/**
+ * The hero screen's stage curtains.
+ *   closed:    first visit; stand-ins hold the screen shut while 3D loads
+ *   preparing: coming back; the photo shows open curtains while 3D loads
+ *   live:      3D curtains running open (headline not projected yet)
+ *   reveal:    3D curtains on stage and interactive; photo without curtains behind
+ *   css:       no 3D (slow or failed): the stand-ins slide open instead
+ *   static:    just the photo (reduced motion, or after the css fallback)
+ */
+function useStageCurtain() {
+  const [intro] = useState(() => !curtainsOpened);
+  const [state, setState] = useState<CurtainState>(intro ? 'closed' : 'preparing');
   useEffect(() => {
-    const element = list.current;
-    if (!element || !window.IntersectionObserver) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) { element.classList.add('is-lit'); observer.disconnect(); }
-    }, { threshold: 0.35 });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return list;
+    if (state !== 'closed' && state !== 'preparing') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { curtainsOpened = true; setState('static'); return; }
+    // If the 3D curtains haven't drawn in time, fall back.
+    const slow = window.setTimeout(() => setState(current => (current === 'closed' ? 'css' : current === 'preparing' ? 'static' : current)), 3500);
+    return () => window.clearTimeout(slow);
+  }, [state]);
+  useEffect(() => {
+    if (state !== 'css') return;
+    const done = window.setTimeout(() => { curtainsOpened = true; setState('static'); }, 3000);
+    return () => window.clearTimeout(done);
+  }, [state]);
+  return {
+    state,
+    intro,
+    onReady: () => setState(current => (current === 'closed' ? 'live' : current === 'preparing' ? 'reveal' : current)),
+    onReveal: () => { curtainsOpened = true; setState(current => (current === 'live' ? 'reveal' : current)); },
+    onError: () => setState(current => (current === 'closed' || current === 'live' ? 'css' : 'static')),
+  };
 }
+
 
 export function Landing({ shows, availability, loading, error, onRetry, onChoose }: {
   shows: ShowSummary[];
@@ -67,19 +120,44 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
   onChoose: (show: ShowSummary, choice: DemoChoice) => Promise<void>;
 }) {
   const lobby = useHouseLights();
-  const list = useBeamPass();
   const next = shows[0];
   const nextSeats = next ? availability[next.id] : undefined;
   const [movieSection, setMovieSection] = useState<'showing' | 'upcoming'>('showing');
   const [bookingFlow, setBookingFlow] = useState(false);
   const [bookingError, setBookingError] = useState('');
-  const [selectedMovie, setSelectedMovie] = useState<{ id?: number | null; title: string; poster?: string | null; show?: ShowSummary; release?: string } | null>(null);
+  const [selectedMovie, setSelectedMovie] = useState<{ id?: number | null; title: string; poster?: string | null; show?: ShowSummary; release?: string; posterName?: string } | null>(null);
+  // Opening a film and coming back are React transitions, so the poster
+  // (named the same in the list and on the film page) morphs between the two.
+  const returningTo = useRef<string | null>(null);
+  const openMovie = (movie: NonNullable<typeof selectedMovie>) => startTransition(() => setSelectedMovie(movie));
+  const closeMovie = () => {
+    returningTo.current = selectedMovie?.posterName ?? '';
+    startTransition(() => setSelectedMovie(null));
+  };
+  // Back on the list: bring the card you came from into view, inside the same
+  // commit, so its poster has somewhere to morph back to.
+  useLayoutEffect(() => {
+    if (selectedMovie || returningTo.current === null) return;
+    const name = returningTo.current;
+    returningTo.current = null;
+    const card = name ? document.querySelector(`[data-poster="${name}"]`) : null;
+    if (card) centreCover(card);
+    const target = card ?? document.getElementById('shows');
+    if (target) {
+      const box = target.getBoundingClientRect();
+      jumpTo(box.top + window.scrollY - (card ? (window.innerHeight - box.height) / 2 : 0));
+    }
+  }, [selectedMovie]);
   const [upcoming, setUpcoming] = useState<{ id: number; title: string; poster_path: string | null; release_date: string }[]>([]);
   const [upcomingState, setUpcomingState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [upcomingRetry, setUpcomingRetry] = useState(0);
+  const curtain = useStageCurtain();
+  const seatTag = useSeatView(lobby, !selectedMovie);
+  const showsSection = useRef<HTMLElement>(null);
+  useCardTilt(showsSection, !selectedMovie);
   useBrowserStep('movie', selectedMovie ? `${selectedMovie.show?.id ?? selectedMovie.id}:${bookingFlow}` : 'list', { selectedMovie, bookingFlow }, value => {
     setSelectedMovie(value.selectedMovie); setBookingFlow(value.bookingFlow); setBookingError('');
-  });
+  }, { scrollTop: false }); // Landing places the scroll itself, so the poster can morph to and from its card.
   useEffect(() => {
     const controller = new AbortController();
     setUpcomingState('loading');
@@ -91,14 +169,14 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
   }, [upcomingRetry]);
 
   if (selectedMovie && bookingFlow) return <BookingFlow title={selectedMovie.title} onBack={() => setBookingFlow(false)} error={bookingError} onChoose={async choice => { setBookingError(''); try { await onChoose(selectedMovie.show!, choice); } catch (err: unknown) { setBookingError(err instanceof Error ? err.message : 'Could not prepare the demo screening. Please try again.'); } }} />;
-  if (selectedMovie) return <MovieDetails id={selectedMovie.id} title={selectedMovie.title} poster={selectedMovie.poster}
+  if (selectedMovie) return <MovieDetails id={selectedMovie.id} title={selectedMovie.title} poster={selectedMovie.poster} posterName={selectedMovie.posterName}
     showtime={selectedMovie.show ? 'Choose a demo cinema and showtime' : undefined}
-    onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => { clearBrowserSteps('screening'); setBookingFlow(true); window.scrollTo({ top: 0 }); } : undefined}
-    onBack={() => { setSelectedMovie(null); requestAnimationFrame(() => document.getElementById('shows')?.scrollIntoView()); }} />;
+    onChoose={selectedMovie.show && selectedMovie.show.status === 'on_sale' ? () => { clearBrowserSteps('screening'); setBookingFlow(true); jumpTo(0); } : undefined}
+    onBack={closeMovie} />;
 
   return (
     <div className="landing">
-      <section className="lobby" ref={lobby} aria-labelledby="lobby-title">
+      <section className="lobby" ref={lobby} aria-labelledby="lobby-title" data-curtain={curtain.state}>
         <div className="lobby-track">
         <div className="lobby-stage">
         <div className="lobby-room">
@@ -108,11 +186,39 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
               cinema screen however the window crops the picture. */}
           <div className="lobby-frame">
             <img className="lobby-photo" src="/cinema-hero.webp" alt="" fetchPriority="high" />
+            {/* The same photo with its curtains painted out, shown once the
+                3D curtains have taken their place. */}
+            <img className="lobby-photo lobby-photo-stage" src="/cinema-hero-stage.webp" alt="" />
             <div className="lobby-beam" aria-hidden="true" />
-            <div className="lobby-screen">
-              <h1 id="lobby-title">Pick the seat, not just the show</h1>
+            {/* Dust drifting through the projector beam. */}
+            <div className="beam-dust" aria-hidden="true">
+              {DUST.map((mote, index) => <i key={index} style={mote} />)}
             </div>
+            {/* The black masking around the screen, seen when the screen
+                turns to show the view from another seat. */}
+            <div className="screen-masking" aria-hidden="true" />
+            {/* The screen is its own layer (cut from the photo) so it can turn
+                in 3D; it carries the projected headline, film grain and flicker. */}
+            <div className="lobby-screen">
+              <img className="screen-surface" src="/cinema-hero.webp" alt="" aria-hidden="true" />
+              <div className="screen-film">
+                <h1 id="lobby-title">Pick the seat, not just the show</h1>
+              </div>
+            </div>
+            {/* While the 3D curtains load: a still of their own first frame,
+                so the hand-over to live 3D can't be seen. */}
+            {curtain.state === 'closed' && <img className="stage-curtains-still" src="/stage-curtains-closed.webp" alt="" aria-hidden="true" fetchPriority="high" />}
+            {/* No 3D (slow or failed): the photo's own curtains, cut out and
+                drawn across the screen, slide open by themselves instead. */}
+            {curtain.state === 'css' && <>
+              <div className="photo-curtain photo-curtain-left" aria-hidden="true"><img src="/cinema-hero.webp" alt="" /></div>
+              <div className="photo-curtain photo-curtain-right" aria-hidden="true"><img src="/cinema-hero.webp" alt="" /></div>
+            </>}
+            {curtain.state !== 'css' && curtain.state !== 'static' && (
+              <StageCurtains intro={curtain.intro} onReady={curtain.onReady} onReveal={curtain.onReveal} onError={curtain.onError} />
+            )}
           </div>
+          <div className="seat-tag" ref={seatTag} aria-hidden="true" data-on="false" />
         </div>
         <div className="lobby-copy">
           <p>Kursi shows you the screen from any seat in the hall before you book it. Walk the rows in 3D, see who&apos;s already sitting where, and keep the seats you like while you pay.</p>
@@ -122,17 +228,18 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
               <span className="live-count"><i aria-hidden="true" />{nextSeats.free.toLocaleString('en-IN')} seats free for {next.name}</span>
             )}
           </div>
+          <p className="seat-hint">Point at any seat in the hall to see the screen from there.</p>
         </div>
         </div>
         </div>
       </section>
 
-      <section className="shows" id="shows" aria-labelledby="shows-title">
+      <section className="shows" id="shows" ref={showsSection} aria-labelledby="shows-title">
         <header className="shows-head">
           <h2 id="shows-title">{movieSection === 'showing' ? 'Showing now' : 'Coming soon'}</h2>
           <p>{movieSection === 'showing' ? 'Demo screenings and simulated payments. Seat counts update as people book.' : 'Upcoming Indian theatrical releases. Dates may change.'}</p>
         </header>
-        <div className="movie-switch" role="group" aria-label="Movie listings">
+        <div className="movie-switch" role="group" aria-label="Movie listings" data-active={movieSection}>
           <button type="button" aria-pressed={movieSection === 'showing'} onClick={() => setMovieSection('showing')}>Showing now</button>
           <button type="button" aria-pressed={movieSection === 'upcoming'} onClick={() => setMovieSection('upcoming')}>Upcoming</button>
         </div>
@@ -143,14 +250,14 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
         ) : shows.length === 0 ? (
           <p className="shows-empty">Nothing is on sale right now. New shows appear here as soon as they open.</p>
         ) : (
-          <div className="show-list" ref={list}>
+          <CoverFlow label="Films showing now">
             {shows.map((show) => {
               return (
-                <article className="show" key={show.id}>
-                  <button className="show-card-link" type="button" aria-label={`View details for ${show.name}`} onClick={() => { setSelectedMovie({ id: show.tmdbMovieId, title: show.name, poster: show.moviePosterPath, show }); window.scrollTo({ top: 0 }); }} />
+                <article className="show" key={show.id} data-poster={`poster-show-${show.id}`}>
+                  <button className="show-card-link" type="button" aria-label={`View details for ${show.name}`} onClick={() => openMovie({ id: show.tmdbMovieId, title: show.name, poster: show.moviePosterPath, show, posterName: `poster-show-${show.id}` })} />
                   <div className="show-art">
                     {show.tmdbMovieId && show.moviePosterPath && /^\/[a-zA-Z0-9_.-]+$/.test(show.moviePosterPath)
-                      ? <img className="show-poster" src={`https://image.tmdb.org/t/p/w500${show.moviePosterPath}`} alt="" loading="lazy" />
+                      ? <ViewTransition name={`poster-show-${show.id}`} share="poster-morph" default="none"><img className="show-poster" src={`https://image.tmdb.org/t/p/w500${show.moviePosterPath}`} alt="" loading="lazy" /></ViewTransition>
                       : <div className="show-art-fallback" aria-hidden="true"><span>kursi</span><b>THE<br />BIG<br />SCREEN</b></div>}
                     <span className="show-art-tag">Demo screening</span>
                   </div>
@@ -168,21 +275,21 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
                 </article>
               );
             })}
-          </div>
+          </CoverFlow>
         )}
         </div>
         <section className="upcoming" aria-label="Upcoming movies" hidden={movieSection !== 'upcoming'}>
           {upcomingState === 'loading' ? <p className="shows-empty">Loading upcoming movies…</p>
             : upcomingState === 'error' ? <p className="shows-empty">Upcoming movies are temporarily unavailable. <button type="button" className="hall3d-full" onClick={() => setUpcomingRetry(value => value + 1)}>Try again</button></p>
             : upcoming.length === 0 ? <p className="shows-empty">No upcoming movies available right now.</p>
-            : <div className="show-list">{upcoming.map(movie => <article className="show" key={movie.id}>
-              <button className="show-card-link" type="button" aria-label={`View details for ${movie.title}`} onClick={() => { setSelectedMovie({ id: movie.id, title: movie.title, poster: movie.poster_path, release: movie.release_date }); window.scrollTo({ top: 0 }); }} />
+            : <CoverFlow label="Upcoming films">{upcoming.map(movie => <article className="show" key={movie.id} data-poster={`poster-film-${movie.id}`}>
+              <button className="show-card-link" type="button" aria-label={`View details for ${movie.title}`} onClick={() => openMovie({ id: movie.id, title: movie.title, poster: movie.poster_path, release: movie.release_date, posterName: `poster-film-${movie.id}` })} />
               <div className="show-art">{movie.poster_path && /^\/[a-zA-Z0-9_.-]+$/.test(movie.poster_path)
-                ? <img className="show-poster" src={`https://image.tmdb.org/t/p/w500${movie.poster_path}`} alt="" loading="lazy" />
+                ? <ViewTransition name={`poster-film-${movie.id}`} share="poster-morph" default="none"><img className="show-poster" src={`https://image.tmdb.org/t/p/w500${movie.poster_path}`} alt="" loading="lazy" /></ViewTransition>
                 : <div className="show-art-fallback" aria-hidden="true"><span>kursi</span><b>COMING<br />SOON</b></div>}
                 <span className="show-art-tag">Coming soon</span></div>
               <div className="show-content"><time className="show-date" dateTime={movie.release_date}>Expected {day(`${movie.release_date}T12:00:00Z`, { day: 'numeric', month: 'short', year: 'numeric' })}</time><div className="show-main"><h3>{movie.title}</h3><p>Bookings not available</p></div><span className="show-discover">Explore the film <span aria-hidden="true">↗</span></span></div>
-            </article>)}</div>}
+            </article>)}</CoverFlow>}
         </section>
         {(shows.some(show => show.tmdbMovieId) || upcoming.length > 0) && <aside className="movie-credit" aria-label="Movie data credits">
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img src="/tmdb-logo.svg" alt="The Movie Database" /></a>
@@ -191,7 +298,17 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
       </section>
 
       <section className="before" aria-labelledby="before-title">
-        <h2 id="before-title">Know the view before you pay</h2>
+        <div className="before-stage">
+          <h2 id="before-title">Know the view before you pay</h2>
+          {/* As this section scrolls past, the little screen is seen from three
+              seats in turn (styles.css: .before-view). Decoration only. */}
+          <div className="before-view" aria-hidden="true">
+            <div className="before-room"><img src="/cinema-hero-stage.webp" alt="" loading="lazy" /></div>
+            <div className="before-heads" />
+            <div className="before-map"><i /></div>
+            <p className="before-captions"><span>Row A, seat 3</span><span>Row G, seat 12</span><span>Row N, seat 22</span></p>
+          </div>
+        </div>
         <div className="before-points">
           <div>
             <h3>Sit in any seat first</h3>

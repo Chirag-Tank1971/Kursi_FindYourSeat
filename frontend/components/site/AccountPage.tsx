@@ -32,6 +32,19 @@ const COPY = {
 
 type FieldErrors = Partial<Record<keyof AccountValues, string>>;
 
+/**
+ * A rough strength guide for new passwords: length first (the server's only
+ * rule), then a bonus for mixing kinds of characters and for extra length.
+ * 0 empty, 1 too short, 2 fair, 3 good, 4 strong.
+ */
+function strength(password: string): 0 | 1 | 2 | 3 | 4 {
+  if (!password) return 0;
+  if (password.length < MIN_PASSWORD) return 1;
+  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(password)).length;
+  return Math.min(4, 2 + (kinds >= 3 ? 1 : 0) + (password.length >= 16 ? 1 : 0)) as 2 | 3 | 4;
+}
+const STRENGTH_LABEL = ['', 'Too short', 'Fair', 'Good', 'Strong'] as const;
+
 function validate(mode: AccountMode, values: AccountValues): FieldErrors {
   const errors: FieldErrors = {};
   if (mode === 'signup') {
@@ -67,6 +80,10 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<{ code?: string; message: string } | null>(null);
   const firstField = useRef<HTMLInputElement>(null);
+  // Bumped on every failed attempt: the form flips between two identical
+  // shake animations so each failure replays it.
+  const [shakes, setShakes] = useState(0);
+  const fail = () => setShakes((count) => count + 1);
   const errors = submitted ? validate(mode, values) : {};
 
   // A new mode is a fresh form: clear errors, keep what was typed.
@@ -83,12 +100,14 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
     setServerError(null);
     const problems = validate(mode, values);
     if (Object.keys(problems).length) {
+      fail();
       document.getElementById(`${id}-${Object.keys(problems)[0]}`)?.focus();
       return;
     }
     // Every real password is at least 12 characters, so a shorter one cannot
     // match: say so without a round trip.
     if (mode === 'login' && values.password.length < MIN_PASSWORD) {
+      fail();
       setServerError({ code: 'INVALID_CREDENTIALS', message: '' });
       return;
     }
@@ -97,6 +116,7 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
       await onSubmit(mode, { ...values, name: values.name.trim(), email: values.email.trim() });
     } catch (error) {
       const failure = error as { code?: string; message?: string };
+      fail();
       setServerError({ code: failure.code, message: failure.message || 'Something went wrong. Try again.' });
     } finally {
       setBusy(false);
@@ -106,6 +126,7 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
   const describe = (field: keyof AccountValues, extra?: string) =>
     [errors[field] ? `${id}-${field}-error` : '', extra ?? ''].filter(Boolean).join(' ') || undefined;
   const passwordLongEnough = values.password.length >= MIN_PASSWORD;
+  const score = strength(values.password);
 
   return (
     <section className="account" aria-labelledby={`${id}-title`}>
@@ -126,7 +147,7 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
           <h1 id={`${id}-title`}>{copy.title}</h1>
           <p className="account-lead">{copy.lead}</p>
 
-          <form onSubmit={submit} noValidate>
+          <form onSubmit={submit} noValidate data-shake={shakes === 0 ? undefined : shakes % 2 ? 'a' : 'b'}>
             {mode === 'signup' && (
               <div className={`field${errors.name ? ' has-error' : ''}`}>
                 <label htmlFor={`${id}-name`}>Your name</label>
@@ -146,16 +167,30 @@ export function AccountPage({ mode, onModeChange, onSubmit, onBack }: {
 
             <div className={`field${errors.password ? ' has-error' : ''}`}>
               <label htmlFor={`${id}-password`}>Password</label>
-              <div className="password-input">
+              <div className="password-input" data-shown={showPassword}>
                 <input id={`${id}-password`} type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} maxLength={128}
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'} aria-invalid={!!errors.password}
                   aria-describedby={describe('password', mode === 'signup' ? `${id}-rule` : undefined)} />
                 <button type="button" className="password-toggle" aria-pressed={showPassword} aria-controls={`${id}-password`}
-                  onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? 'Hide' : 'Show'}</button>
+                  onClick={() => setShowPassword((shown) => !shown)}>
+                  {/* An eye; the lid line draws across it when the password is hidden. */}
+                  <svg className="password-eye" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                    <circle cx="12" cy="12" r="3" />
+                    <path className="password-eye-lid" d="M4 4l16 16" pathLength={1} />
+                  </svg>
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
               </div>
               {mode === 'signup' && (
                 <span className={`password-rule${passwordLongEnough ? ' is-met' : ''}`} id={`${id}-rule`}>
                   <i aria-hidden="true" />At least {MIN_PASSWORD} characters{values.password && !passwordLongEnough ? ` (${MIN_PASSWORD - values.password.length} to go)` : ''}
+                </span>
+              )}
+              {mode === 'signup' && score > 0 && (
+                <span className={`password-meter is-${score}`}>
+                  <span className="password-meter-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+                  <span className="password-meter-label">{STRENGTH_LABEL[score]}</span>
                 </span>
               )}
               {errors.password && <span className="field-error" id={`${id}-password-error`}>{errors.password}</span>}

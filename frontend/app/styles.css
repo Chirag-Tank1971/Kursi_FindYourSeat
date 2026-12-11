@@ -78,6 +78,52 @@ img{max-width:100%}
 .lobby-screen{position:absolute;z-index:3;left:24.7%;top:13.6%;width:50.9%;height:39.4%;display:grid;place-items:center;padding:3cqi 5cqi;
   box-shadow:0 0 calc(var(--dim) * 9cqi) calc(var(--dim) * 1cqi) rgba(255,214,160,calc(var(--dim) * .22))}
 .lobby-screen h1{margin:0;font:800 5.4cqi/.9 var(--display);text-transform:uppercase;letter-spacing:.01em;text-align:center;text-wrap:balance;color:#3a0d15;animation:project 1.5s .35s both}
+
+/* ---- The view from your seat (useSeatView.ts) ----
+   The screen is its own layer: .screen-surface is the photo's screen, cut from
+   the same picture (the frame is the size container, so 100cqi is the photo's
+   width), with the headline projected on it. Pointing at a seat turns the
+   whole layer in 3D (--ry, --rx, --s); the dark masking behind shows round the
+   edges, as the black border round a real cinema screen does. */
+.lobby-screen{isolation:isolate;overflow:hidden;transform-origin:50% 50%;
+  transform:perspective(90cqi) rotateY(var(--ry,0deg)) rotateX(var(--rx,0deg)) scale(var(--s,1))}
+.screen-surface{position:absolute;z-index:-1;left:-24.7cqi;top:-7.65cqi;width:100cqi;max-width:none;height:auto;pointer-events:none}
+/* Behind the screen: the wall, not a void. /cinema-screen-wall.webp is the photo with its screen painted out (a smooth fill from the surrounding wall), so wherever the tilting screen uncovers it, you see dim room. It sits above the house-lights dimmer, so it carries its own copy of the dimming. */
+.screen-masking{position:absolute;z-index:3;left:24.55%;top:13.35%;width:51.2%;height:39.9%;background:#1d150f url(/cinema-screen-wall.webp) center/100% 100% no-repeat;pointer-events:none}
+.screen-masking::after{content:'';position:absolute;inset:0;background:#0e0807;opacity:calc(var(--dim,0) * .8)}
+.seat-tag{position:absolute;left:0;top:0;z-index:5;margin:18px 0 0 14px;padding:6px 10px;border-radius:3px;background:rgba(27,19,17,.88);border:1px solid rgba(210,163,92,.45);
+  color:var(--brass-2);font-size:13px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .2s ease}
+.seat-tag[data-on=true]{opacity:1}
+.seat-hint{display:none}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .lobby-copy .seat-hint{display:block;margin:18px 0 0;font-size:14px;color:var(--smoke)}
+  .lobby-room{cursor:default}
+}
+
+/* ---- Living projection ----
+   Projected light is never perfectly still: a faint film grain, the picture
+   weaving a hair in the projector gate, a slow uneven flicker, and dust
+   turning in the beam. All of it is kept just at the edge of noticing. */
+.lobby-screen::before{content:'';position:absolute;inset:0;z-index:2;pointer-events:none;background:#140806;opacity:0;animation:screen-flicker 5.3s steps(1,end) infinite}
+.lobby-screen::after{content:'';position:absolute;inset:-50%;z-index:2;pointer-events:none;opacity:.22;mix-blend-mode:soft-light;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.6 -.3'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation:screen-grain .5s steps(5) infinite}
+.screen-film{position:relative;z-index:1;display:grid;place-items:center;width:100%;height:100%;animation:gate-weave 1.7s steps(1,end) infinite}
+@keyframes screen-flicker{
+  0%{opacity:0}8%{opacity:.035}9%{opacity:0}31%{opacity:.02}33%{opacity:.05}34%{opacity:0}
+  58%{opacity:.03}59%{opacity:0}77%{opacity:.045}78%{opacity:.01}80%{opacity:0}}
+@keyframes screen-grain{
+  0%{transform:translate(0,0)}20%{transform:translate(-7%,4%)}40%{transform:translate(5%,-6%)}60%{transform:translate(-3%,8%)}80%{transform:translate(8%,2%)}}
+@keyframes gate-weave{
+  0%{transform:translate(0,0)}13%{transform:translate(.02cqi,-.03cqi)}27%{transform:translate(-.02cqi,.01cqi)}
+  41%{transform:translate(.01cqi,.03cqi)}55%{transform:translate(-.03cqi,-.01cqi)}69%{transform:translate(.02cqi,.02cqi)}84%{transform:translate(0,-.02cqi)}}
+/* Dust: tiny motes inside the beam's cone, lit more as the house lights go down. */
+.beam-dust{position:absolute;inset:0;z-index:2;pointer-events:none;clip-path:polygon(45% -5%,55% -5%,76% 53%,24.5% 53%);opacity:calc(.35 + var(--dim) * .65)}
+.beam-dust i{position:absolute;left:var(--x);top:var(--y);width:var(--size);height:var(--size);border-radius:50%;background:rgba(255,236,206,.9);filter:blur(.4px);
+  animation:dust-drift var(--drift) var(--delay) ease-in-out infinite alternate,dust-glint calc(var(--drift) / 3) var(--delay) ease-in-out infinite}
+@keyframes dust-drift{from{transform:translate(0,0)}to{transform:translate(var(--dx),var(--dy))}}
+@keyframes dust-glint{0%,100%{opacity:.15}50%{opacity:.8}}
+@media(prefers-reduced-motion:reduce){.lobby-screen::after,.beam-dust{display:none}}
 @keyframes project{
   0%{opacity:0;filter:blur(6px)}
   18%{opacity:.55;filter:blur(3px)}
@@ -86,6 +132,68 @@ img{max-width:100%}
   44%{opacity:.4}
   60%,100%{opacity:1;filter:blur(0)}
 }
+/* Stage curtains on the hero screen (useStageCurtain in Landing.tsx).
+   The real curtains are interactive 3D cloth (StageCurtains.tsx). Once they are
+   on stage, the photo is swapped for a copy with its own curtains painted out
+   (cinema-hero-stage.webp), so nothing doubles up when the cloth swings.
+   While the 3D loads on a first visit, .stage-curtains-still (a captured still
+   of the 3D curtains' first frame, stage-curtains-closed.webp) holds the
+   screen shut; re-capture it if the curtains' look or lighting changes.
+   If 3D is unavailable (data-curtain=css), .photo-curtain take over: the
+   photo's own curtains (left 16%-23.4% across, right 75.9%-84.3%, both 8%-60%
+   down), cut out and stretched across the screen from their outer edge; they
+   slide back to scale 1, where they match the photo pixel for pixel. */
+.lobby-photo-stage{opacity:0}
+.lobby[data-curtain=closed] .lobby-photo-stage,.lobby[data-curtain=live] .lobby-photo-stage,.lobby[data-curtain=reveal] .lobby-photo-stage{opacity:1}
+/* A still of the 3D curtains' first frame (closed), shown while the 3D loads.
+   Same box as .stage-curtains, so the live canvas lands on it exactly. */
+.stage-curtains-still{position:absolute;z-index:3;left:4%;top:6%;width:92%;height:60%;display:block;pointer-events:none}
+.photo-curtain{position:absolute;z-index:0;top:8%;height:52%;overflow:hidden;pointer-events:none}
+.photo-curtain img{position:absolute;top:-4.5cqi;width:100cqi;max-width:none;height:auto;display:block}
+.photo-curtain-left{left:16%;width:7.4%;transform-origin:0 0;transform:scaleX(4.68)}
+.photo-curtain-left img{left:-16cqi}
+.photo-curtain-right{left:75.9%;width:8.4%;transform-origin:100% 0;transform:scaleX(4.12)}
+.photo-curtain-right img{left:-75.9cqi}
+.photo-curtain::after{content:'';position:absolute;inset:0}
+.photo-curtain-left::after{background:linear-gradient(to right,transparent 75%,rgba(8,2,3,.6))}
+.photo-curtain-right::after{background:linear-gradient(to left,transparent 75%,rgba(8,2,3,.6))}
+.lobby[data-curtain=css] .photo-curtain-left{animation:curtain-left 2.4s .2s cubic-bezier(.6,0,.22,1) both}
+.lobby[data-curtain=css] .photo-curtain-right{animation:curtain-right 2.4s .2s cubic-bezier(.6,0,.22,1) both}
+.lobby[data-curtain=css] .photo-curtain::after{animation:curtain-shade 2.4s .2s both}
+@keyframes curtain-left{
+  0%{transform:skewX(0) scaleX(4.68)}
+  10%{transform:skewX(-.3deg) scaleX(4.6)}
+  68%{transform:skewX(2deg) scaleX(1.3)}
+  86%{transform:skewX(-.6deg) scaleX(.985)}
+  100%{transform:skewX(0) scaleX(1)}}
+@keyframes curtain-right{
+  0%{transform:skewX(0) scaleX(4.12)}
+  10%{transform:skewX(.3deg) scaleX(4.05)}
+  68%{transform:skewX(-2deg) scaleX(1.25)}
+  86%{transform:skewX(.6deg) scaleX(.985)}
+  100%{transform:skewX(0) scaleX(1)}}
+@keyframes curtain-shade{0%,55%{opacity:1}100%{opacity:0}}
+/* The 3D curtains' canvas: 4%-96% across, 6%-66% down the photo frame (room
+   for the cloth to swing without being cut off at the edges), above
+   the screen so a curtain pulled closed covers the headline. (It sits above
+   the room-dimming layer, so the scene dims its own lights instead.) Its top
+   edge fades into the dark ceiling, where the rail would be hidden. */
+.stage-curtains{position:absolute;z-index:3;left:4%;top:6%;width:92%;height:60%;pointer-events:none;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 1.4%,#000 6.5%);mask-image:linear-gradient(to bottom,transparent 1.4%,#000 6.5%)}
+.stage-curtains canvas{display:block}
+/* Grab strips on each curtain's inner edge; StageCurtains moves them with the cloth. */
+.curtain-handle{display:none;position:absolute;z-index:3;top:9%;height:50%;width:3.2%;min-width:28px;transform:translateX(-50%);cursor:grab;touch-action:none}
+.curtain-handle:active{cursor:grabbing}
+.lobby[data-curtain=reveal] .curtain-handle{display:block}
+/* Layers over the hero let the pointer through to the curtains. */
+.lobby-room::after{pointer-events:none}
+.lobby-copy{pointer-events:none}
+.lobby-copy a,.lobby-copy button{pointer-events:auto}
+/* The projector starts once the curtains are mostly open. */
+.lobby[data-curtain=closed] .lobby-screen h1,.lobby[data-curtain=live] .lobby-screen h1{animation:none;opacity:0}
+.lobby[data-curtain=reveal] .lobby-screen h1{animation-delay:0s}
+.lobby[data-curtain=css] .lobby-screen h1{animation-delay:1.9s}
+@media(prefers-reduced-motion:reduce){.photo-curtain,.stage-curtains,.stage-curtains-still,.curtain-handle{display:none}}
 .lobby-copy{position:absolute;left:0;right:0;bottom:0;z-index:4;padding:0 var(--pad) clamp(28px,6vh,72px)}
 .lobby-copy p{max-width:44ch;margin:0 0 26px;font-size:clamp(17px,1.35vw,20px);line-height:1.5;color:var(--beam)}
 .lobby-actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px 26px}
@@ -194,8 +302,10 @@ img{max-width:100%}
 /* Paper tickets: the one light surface in the dark auditorium. */
 .ticket{--notch:var(--house);--paper:#efe5d3;--ink-2:#6e5d52;container-type:inline-size;color:#2a1c17}
 .ticket-list .ticket,.ticket-list .ticket-body{height:100%}
-.ticket-body{display:grid;grid-template-columns:minmax(0,1fr) 210px;border-radius:8px;background:var(--paper);box-shadow:0 1px 0 rgba(255,255,255,.4) inset,0 18px 36px -20px rgba(0,0,0,.6)}
-.ticket-main{padding:24px 28px 26px}
+/* Main part and stub are separate pieces of paper (so the stub can tear away);
+   the shadow is a drop-shadow so it follows whichever pieces are there. */
+.ticket-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 210px;filter:drop-shadow(0 14px 16px rgba(0,0,0,.32))}
+.ticket-main{position:relative;padding:24px 28px 26px;border-radius:8px 0 0 8px;background:var(--paper)}
 .ticket-status{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:600}
 .ticket-status i{width:8px;height:8px;border-radius:50%;background:#8a7c6e}
 .tone-ok .ticket-status i{background:#2f8a55}
@@ -214,7 +324,7 @@ img{max-width:100%}
 .selection-list .ticket-seat{padding:0;font-weight:400;color:var(--beam);text-align:left}
 .selection-list .ticket-seat:hover{color:var(--brass-2)}
 .summary-hint{margin:10px 0 0;font-size:13px;color:var(--smoke)}
-.ticket-stub{position:relative;display:flex;flex-direction:column;gap:4px;padding:24px 22px;border-left:2px dashed rgba(42,28,23,.22)}
+.ticket-stub{position:relative;display:flex;flex-direction:column;gap:4px;padding:24px 22px;border-left:2px dashed rgba(42,28,23,.22);border-radius:0 8px 8px 0;background:var(--paper)}
 /* The two half-circle cut-outs where the stub tears off. */
 .ticket-stub::before,.ticket-stub::after{content:'';position:absolute;left:-12px;width:22px;height:22px;border-radius:50%;background:var(--notch)}
 .ticket-stub::before{top:-11px}
@@ -226,21 +336,79 @@ img{max-width:100%}
 .ticket-action{margin-top:10px;width:100%;padding:11px 14px;font-size:14px}
 .ticket .btn-outline{color:#2a1c17;border-color:rgba(42,28,23,.35)}
 .ticket .btn-outline:hover:not(:disabled){border-color:#2a1c17;color:#2a1c17;background:rgba(42,28,23,.06)}
-.tone-off .ticket-body{background:#cfc4b2;box-shadow:none}
+.tone-off .ticket-main,.tone-off .ticket-stub{background:#cfc4b2}
+.tone-off .ticket-body{filter:none}
 .tone-off{color:#4a3d36}
 .tone-off .ticket-code{opacity:.35}
 @container (max-width:540px){
   .ticket-body{grid-template-columns:minmax(0,1fr)}
-  .ticket-stub{border-left:0;border-top:2px dashed rgba(42,28,23,.22);display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px}
+  .ticket-main{border-radius:8px 8px 0 0}
+  .ticket-stub{border-left:0;border-top:2px dashed rgba(42,28,23,.22);border-radius:0 0 8px 8px;display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px}
   .ticket-stub::before{top:-12px;left:-11px}
   .ticket-stub::after{top:-12px;bottom:auto;left:auto;right:-11px}
   .ticket-admit,.ticket-ref{grid-column:1}
   .ticket-price{grid-column:2;grid-row:1 / span 2;align-self:center}
   .ticket-code,.ticket-action{grid-column:1 / -1}
 }
-/* A booking confirmed just now prints out, top first, like from a machine. */
-.ticket.is-printing .ticket-body{animation:print 1.2s cubic-bezier(.2,.7,.2,1) .1s both}
-@keyframes print{from{clip-path:inset(0 0 100% 0);transform:translateY(-14px)}to{clip-path:inset(0 0 -40px 0);transform:none}}
+/* A booking confirmed just now feeds out of a printer slot in short, jerky
+   pushes like a thermal printer, drops a few pixels as it comes free, then the
+   ink settles and the barcode prints last. The clip moves with the paper so
+   nothing shows above the slot. */
+.ticket-slot{position:relative;z-index:3;height:16px;margin:0 -12px -9px;border-radius:7px;background:linear-gradient(#2c221e,#0d0908);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 -2px 0 rgba(210,163,92,.55),0 8px 14px rgba(0,0,0,.55);animation:slot-away .5s 2.7s ease both}
+.ticket-slot::after{content:'';position:absolute;left:14px;right:14px;bottom:5px;height:2px;border-radius:2px;background:#000;box-shadow:0 0 6px rgba(255,190,120,.35)}
+@keyframes slot-away{to{opacity:0;height:0;margin-bottom:0}}
+.ticket.is-printing .ticket-body{animation:ticket-feed 2.2s cubic-bezier(.3,.6,.4,1) .25s backwards}
+@keyframes ticket-feed{
+  0%{transform:translateY(-100%);clip-path:inset(100% -40px -60px -40px)}
+  14%,21%{transform:translateY(-74%);clip-path:inset(74% -40px -60px -40px)}
+  35%,42%{transform:translateY(-48%);clip-path:inset(48% -40px -60px -40px)}
+  56%,63%{transform:translateY(-22%);clip-path:inset(22% -40px -60px -40px)}
+  80%{transform:translateY(0);clip-path:inset(0 -40px -60px -40px)}
+  88%{transform:translateY(5px);clip-path:inset(0 -40px -60px -40px)}
+  100%{transform:none;clip-path:inset(0 -40px -60px -40px)}
+}
+.ticket.is-printing .ticket-main>*,.ticket.is-printing .ticket-stub>*{animation:ink-dry 1.1s 1.3s ease-out backwards}
+@keyframes ink-dry{from{opacity:.2;filter:blur(.7px)}}
+.ticket.is-printing .ticket-code{animation:code-print .6s 2.3s steps(9) backwards}
+@keyframes code-print{from{clip-path:inset(0 100% 0 0)}}
+
+/* Foil seal and sheen on confirmed tickets, moved by the pointer (useCardTilt
+   sets --glare-x/--glare-y and data-tilt on the ticket). */
+.ticket-foil{position:absolute;top:16px;right:16px;width:34px;height:34px;pointer-events:none;-webkit-mask:url(/kursi-foil-mask.svg) center/contain no-repeat;mask:url(/kursi-foil-mask.svg) center/contain no-repeat;background:linear-gradient(115deg,#c9964f,#f3e3bd 16%,#bfe3cf 30%,#b7cdf0 44%,#e0bfee 58%,#f2cfa6 72%,#c9964f 86%,#f3e3bd);background-size:320% 320%;background-position:var(--glare-x,30%) var(--glare-y,40%);opacity:.9;transition:background-position .25s ease-out}
+.ticket-sheen{position:absolute;inset:0;z-index:2;pointer-events:none;border-radius:8px;opacity:0;transition:opacity .35s ease;mix-blend-mode:soft-light;background:linear-gradient(105deg,transparent calc(var(--glare-x,50%) - 24%),rgba(255,250,236,.75) var(--glare-x,50%),transparent calc(var(--glare-x,50%) + 24%))}
+.ticket[data-tilt] .ticket-sheen{opacity:1}
+.ticket.is-torn .ticket-sheen{display:none}
+.ticket-body:has(.ticket-stub[data-dragging],.ticket-stub[data-falling]) .ticket-sheen{opacity:0;transition:none}
+
+/* Tearing the stub off (dashboard). Ticket.tsx moves the stub with the
+   pointer; these are the resting, dragging and torn states. */
+.ticket.is-tearable .ticket-stub{cursor:grab;touch-action:pan-y;user-select:none}
+.ticket-stub[data-dragging]{z-index:3;cursor:grabbing;box-shadow:0 14px 26px rgba(0,0,0,.28)}
+.ticket-stub[data-falling]{z-index:3;pointer-events:none}
+.ticket-tear-hint{position:absolute;left:5px;top:50%;translate:0 -50%;writing-mode:vertical-rl;rotate:180deg;font-size:11px;font-weight:600;color:var(--ink-2);opacity:0;transition:opacity .2s ease;pointer-events:none}
+@media(hover:hover){.ticket.is-tearable .ticket-stub:hover .ticket-tear-hint{opacity:.8}.ticket-stub[data-dragging] .ticket-tear-hint{opacity:0}}
+.ticket-tear-key{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;padding:0}
+.ticket-tear-key:focus-visible{top:8px;left:12px;width:auto;height:auto;clip-path:none;padding:6px 9px;border-radius:4px;background:#2a1c17;color:var(--paper);font:600 12px var(--text);outline:2px solid var(--brass);outline-offset:2px}
+.ticket.is-torn .ticket-main{padding-right:40px;-webkit-mask:linear-gradient(#000 0 0) left/calc(100% - 7px) 100% no-repeat,conic-gradient(from -135deg at right,#0000,#000 1deg 89deg,#0000 90deg) right/7px 14px repeat-y;mask:linear-gradient(#000 0 0) left/calc(100% - 7px) 100% no-repeat,conic-gradient(from -135deg at right,#0000,#000 1deg 89deg,#0000 90deg) right/7px 14px repeat-y}
+.ticket-stamp{position:absolute;top:20px;right:30px;display:grid;justify-items:center;gap:3px;padding:8px 14px 7px;border:3px double currentColor;border-radius:6px;color:#9b2335;font-size:11px;font-weight:700;letter-spacing:.05em;transform:rotate(-9deg);opacity:.86;mix-blend-mode:multiply;pointer-events:none;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+.ticket-stamp b{font:800 26px/1 var(--display);text-transform:uppercase;letter-spacing:.04em}
+.ticket-stamp.is-new{animation:stamp-down .42s cubic-bezier(.2,1.5,.45,1) .5s both}
+@keyframes stamp-down{from{opacity:0;transform:rotate(-9deg) scale(1.9)}60%{opacity:.95}to{opacity:.86;transform:rotate(-9deg) scale(1)}}
+.ticket-torn-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:18px}
+.ticket-torn-actions .ticket-action{width:auto;margin-top:0}
+.ticket .link-button{color:#7a4a12;text-decoration-color:rgba(122,74,18,.45)}
+@container (max-width:540px){
+  .ticket-foil{position:static;grid-column:2;grid-row:3;align-self:center;justify-self:end;width:30px;height:30px}
+  .ticket-stub:has(.ticket-foil) .ticket-code{grid-column:1}
+  .ticket.is-tearable .ticket-stub{touch-action:pan-x}
+  .ticket-tear-hint{display:none}
+  .ticket.is-torn .ticket-main{padding-right:28px;padding-bottom:32px;-webkit-mask:linear-gradient(#000 0 0) top/100% calc(100% - 7px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/14px 7px repeat-x;mask:linear-gradient(#000 0 0) top/100% calc(100% - 7px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/14px 7px repeat-x}
+}
+@media(prefers-reduced-motion:reduce){
+  .ticket-slot{display:none}
+  .ticket.is-printing .ticket-body,.ticket.is-printing .ticket-main>*,.ticket.is-printing .ticket-stub>*,.ticket.is-printing .ticket-code,.ticket-stamp.is-new{animation:none}
+  .ticket-foil,.ticket-sheen{transition:none}
+}
 
 /* ---------- Dashboard ---------- */
 .dashboard,.booking-page{max-width:1440px;width:100%;margin:0 auto;padding:40px var(--pad) 104px}
@@ -331,8 +499,21 @@ img{max-width:100%}
 .demo-note{margin:0 0 12px;padding:10px;border-radius:4px;background:rgba(244,238,226,.05)}
 .text-button{display:block;margin:14px auto 0;border:0;background:none;color:var(--smoke);font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .text-button:hover:not(:disabled){color:var(--beam)}
-.timer{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;padding:12px 14px;border-radius:4px;background:rgba(210,163,92,.1);font-size:14px;color:var(--brass-2)}
+.timer{--ring:var(--brass);display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;margin-bottom:14px;padding:10px 14px 10px 10px;border-radius:4px;background:rgba(210,163,92,.1);font-size:14px;color:var(--brass-2);transition:background-color .4s ease,color .4s ease}
 .timer strong{font:800 24px/1 var(--display);font-variant-numeric:tabular-nums}
+/* The ring drains one second at a time, smoothly, from the top. */
+.timer-ring{width:36px;height:36px;rotate:-90deg}
+.timer-ring circle{fill:none;stroke-width:4}
+.timer-track{stroke:rgba(210,163,92,.18)}
+.timer-fill{stroke:var(--ring);stroke-linecap:round;transition:stroke-dashoffset 1s linear,stroke .4s ease}
+.timer.is-urgent{--ring:#e0564f;background:rgba(224,86,79,.12);color:#f0a29c}
+@media(prefers-reduced-motion:no-preference){
+  .timer.is-urgent .timer-ring{animation:timer-pulse 1s ease-in-out infinite}
+  .timer.is-urgent strong{animation:timer-tick 1s steps(1) infinite}
+}
+@keyframes timer-pulse{50%{scale:1.08}}
+@keyframes timer-tick{50%{opacity:.72}}
+@media(prefers-reduced-motion:reduce){.timer-fill{transition:none}}
 .gate{max-width:580px;margin:24px auto 48px;padding:44px}
 .gate p{max-width:44ch;margin:0;color:var(--smoke);font-size:15px}
 .gate form{margin-top:26px}
@@ -639,3 +820,358 @@ img{max-width:100%}
   .page-booking .hall3d:not(.is-full):not(:fullscreen){height:760px;height:max(680px,88svh);min-height:0}
   .page-booking .summary{padding:20px}
 }
+
+/* Homepage motion: short entrances and direct interaction feedback only. */
+.landing{--motion-ease:cubic-bezier(.22,1,.36,1)}
+.landing .movie-switch{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:320px;gap:0}
+.landing .movie-switch::before{content:'';position:absolute;z-index:-1;inset:5px auto 5px 5px;width:calc((100% - 10px)/2);background:var(--brass);transition:transform 240ms var(--motion-ease);pointer-events:none}
+.landing .movie-switch[data-active=upcoming]::before{transform:translateX(100%)}
+.landing .movie-switch button{min-height:44px;padding:12px 14px;transition:color 180ms ease}
+.landing .movie-switch button[aria-pressed=true],.landing .movie-switch button[aria-pressed=true]:hover{background:transparent}
+.landing .show{transition:transform 220ms var(--motion-ease),border-color 220ms ease,box-shadow 220ms ease}
+.landing .show:focus-within{border-color:var(--brass);box-shadow:0 12px 28px #0003}
+.landing .show-poster{transition:transform 450ms var(--motion-ease)}
+.landing .show:focus-within .show-poster{transform:scale(1.025)}
+.landing .show-discover span{transition:transform 200ms var(--motion-ease)}
+.landing .show:focus-within .show-discover span{transform:translate(3px,-3px)}
+.landing .btn{transition:transform 180ms var(--motion-ease),background-color 180ms ease,box-shadow 180ms ease}
+.landing .btn:active{transform:translateY(1px) scale(.99)}
+.landing .before-points>div{position:relative;transition:border-color 220ms ease}
+.landing .before-points>div::before{content:'';position:absolute;left:0;top:-1px;width:64px;height:2px;background:var(--brass);transform:scaleX(.3);transform-origin:left;transition:transform 260ms var(--motion-ease)}
+@media(hover:hover){
+  .landing .show:hover{transform:translateY(-2px);border-color:var(--brass);box-shadow:0 12px 28px #0003}
+  .landing .show:hover .show-poster{transform:scale(1.025)}
+  .landing .show:hover .show-discover span{transform:translate(3px,-3px)}
+  .landing .btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px #0003}
+  .landing .before-points>div:hover::before{transform:scaleX(1)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .landing .lobby-room{isolation:isolate}
+  .landing .lobby-copy>p{animation:lobby-arrive 650ms 180ms var(--motion-ease) both}
+  .landing .lobby-actions{animation:lobby-arrive 650ms 320ms var(--motion-ease) both}
+  .landing .movie-collection:not([hidden]),.landing .upcoming:not([hidden]){animation:collection-arrive 240ms ease both}
+}
+/* ---- Movie cards: rise in as they scroll into view, tilt towards the pointer ----
+   The rise uses the individual translate/scale properties, so it never fights
+   the hover transform. Cards are visible by default; the rise only exists where
+   scroll timelines do. Tilt variables come from useCardTilt.ts. */
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .landing .show{animation:card-rise linear both;animation-timeline:view();animation-range:entry 0% entry 70%}
+    .landing .show:nth-child(4n+2){animation-range:entry 8% entry 80%}
+    .landing .show:nth-child(4n+3){animation-range:entry 16% entry 90%}
+    .landing .show:nth-child(4n+4){animation-range:entry 24% entry 100%}
+  }
+}
+@keyframes card-rise{from{opacity:0;translate:0 56px;scale:.94}to{opacity:1;translate:0 0;scale:1}}
+.landing .show-art::after{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity 300ms ease;background:radial-gradient(circle at var(--glare-x,50%) var(--glare-y,30%),rgba(255,230,190,.26),rgba(255,230,190,.07) 32%,transparent 62%)}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .landing .show:hover{transform:perspective(1100px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg)) translateY(-4px)}
+  /* Follow the pointer closely while tilting; ease back flat on leave. */
+  .landing .show[data-tilt]{transition:transform 90ms linear,border-color 220ms ease,box-shadow 220ms ease}
+  .landing .show:hover .show-art::after{opacity:1}
+  .landing .show:hover{box-shadow:0 22px 44px #0006}
+}
+@keyframes lobby-arrive{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes collection-arrive{from{opacity:.35}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){
+  .landing *,.landing *::before,.landing *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  .landing .show:hover,.landing .show:focus-within,.landing .show:hover .show-poster,.landing .show:focus-within .show-poster,.landing .btn:hover,.landing .btn:active{transform:none}
+}
+
+/* ---- Poster to film page (React <ViewTransition>, Landing.tsx / MovieDetails.tsx) ----
+   The poster you click and the film page's poster share a name, so the browser
+   flies one into the other; the rest of the page crossfades underneath. */
+::view-transition-group(.poster-morph){animation-duration:520ms;animation-timing-function:cubic-bezier(.22,1,.36,1)}
+::view-transition-image-pair(.poster-morph){animation:poster-lift 520ms cubic-bezier(.22,1,.36,1)}
+/* A slight lift mid-flight, as if the poster is picked up off the wall. */
+@keyframes poster-lift{50%{filter:drop-shadow(0 24px 40px rgba(0,0,0,.55)) brightness(1.06)}}
+::view-transition-old(root),::view-transition-new(root){animation-duration:320ms;animation-timing-function:ease}
+@media(prefers-reduced-motion:reduce){
+  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*),::view-transition-image-pair(*){animation-duration:0s!important;animation-delay:0s!important}
+}
+
+/* ---- Booking flow (BookingFlow.tsx) ----
+   A progress rail over the three steps; each step slides in from the side
+   you are heading; showtimes are marquee buttons whose bulbs chase on hover
+   and stay lit on the one you picked while its screening is prepared. */
+.flow-step>p{color:var(--smoke);line-height:1.6}
+.flow-progress{position:relative;display:grid;grid-template-columns:repeat(3,1fr);max-width:520px;margin:26px 0 6px;padding:0 0 14px;list-style:none;font-size:13px;color:var(--smoke-2)}
+.flow-progress::before,.flow-progress::after{content:'';position:absolute;left:0;bottom:0;height:2px;border-radius:2px}
+.flow-progress::before{right:0;background:var(--line-2)}
+.flow-progress::after{width:calc((100% - 100% / 3) * var(--progress,0) + 100% / 6);background:var(--brass);transition:width .5s cubic-bezier(.22,1,.36,1)}
+.flow-progress li{text-align:center;transition:color .3s ease}
+.flow-progress .is-done{color:var(--smoke)}
+.flow-progress .is-current{color:var(--beam);font-weight:600}
+@media(prefers-reduced-motion:no-preference){
+  .flow-step[data-direction=forward]{animation:flow-in-forward .45s cubic-bezier(.22,1,.36,1) both}
+  .flow-step[data-direction=back]{animation:flow-in-back .45s cubic-bezier(.22,1,.36,1) both}
+  .flow-step .flow-cinemas article{animation:flow-in-forward .5s cubic-bezier(.22,1,.36,1) both}
+  .flow-step .flow-cinemas article:nth-child(2){animation-delay:.06s}
+  .flow-step .flow-cinemas article:nth-child(3){animation-delay:.12s}
+  .flow-step .flow-cinemas article:nth-child(n+4){animation-delay:.18s}
+}
+@keyframes flow-in-forward{from{opacity:0;translate:36px 0}}
+@keyframes flow-in-back{from{opacity:0;translate:-36px 0}}
+.flow-options .flow-time{position:relative;isolation:isolate;transition:color .2s ease,background-color .2s ease,border-color .2s ease}
+/* Bulbs: a dotted ring just outside the button, masked to a 5px band. */
+.flow-time::before{content:'';position:absolute;inset:-6px;z-index:-1;padding:5px;border-radius:3px;background:radial-gradient(circle,#ffd99c 0 1.5px,transparent 2.1px) -2px -2px/9px 9px;-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);opacity:.16;transition:opacity .25s ease,filter .25s ease;pointer-events:none}
+.flow-time:disabled::before{display:none}
+.flow-options .flow-time[data-chosen]{border-color:var(--brass);background:var(--brass);color:#24160f}
+.flow-time[data-chosen]::before{opacity:1;filter:drop-shadow(0 0 3px #ffb347)}
+@media(hover:hover){
+  .flow-options .flow-time:hover:not(:disabled){border-color:var(--brass);color:var(--brass-2)}
+  .flow-time:hover:not(:disabled)::before{opacity:.9;filter:drop-shadow(0 0 2px #ffb347)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .flow-time:hover:not(:disabled)::before{animation:bulbs-chase .75s steps(3) infinite}
+  .flow-time[data-chosen]::before{animation:bulbs-chase .36s steps(3) infinite}
+}
+@keyframes bulbs-chase{to{background-position:7px 7px}}
+
+/* ---- Film page (MovieDetails.tsx) ----
+   The backdrop drifts down as the hero scrolls away (slower than the page:
+   parallax), the big title shrinks and fades as it goes under the top bar,
+   and a slim bar with the title and booking button slides out in its place. */
+/* clip, not hidden: overflow:hidden would make the hero its own scroll
+   container, and view() would then track a box that never scrolls. */
+.film-hero{overflow:clip}
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .film-backdrop{scale:1.12;animation:film-parallax linear both;animation-timeline:view(block 64px 0px);animation-range:exit 0% exit 100%}
+    .film-hero h1{transform-origin:left bottom;animation:film-title-out linear both;animation-timeline:view(block 64px 0px);animation-range:exit 0% exit 100%}
+  }
+}
+@keyframes film-parallax{to{translate:0 32%}}
+@keyframes film-title-out{to{scale:.8;opacity:.15;translate:0 -8px}}
+.film-sticky{position:fixed;top:64px;left:0;right:0;z-index:40;background:rgba(27,19,17,.93);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);transform:translateY(-100%);opacity:0;pointer-events:none;transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .25s ease}
+.film-sticky[data-shown]{transform:none;opacity:1;pointer-events:auto}
+.film-sticky-inner{display:flex;align-items:center;gap:16px;max-width:1440px;margin:0 auto;padding:10px var(--pad)}
+.film-sticky img{width:30px;aspect-ratio:2/3;object-fit:cover;border-radius:2px}
+.film-sticky strong{flex:1;min-width:0;overflow:hidden;font:800 24px/1 var(--display);text-transform:uppercase;letter-spacing:.01em;white-space:nowrap;text-overflow:ellipsis}
+.film-sticky .btn{padding:10px 16px;font-size:14px}
+@media(prefers-reduced-motion:reduce){.film-sticky{transition:none}}
+
+/* ---- Log in / sign up details (AccountPage.tsx) ----
+   The eye's lid line draws across when the password is hidden and pulls back
+   when it's shown, the revealed text comes into focus, a failed attempt
+   gives the problem fields a short shake, and new passwords get a meter. */
+.password-input input{padding-right:100px}
+.password-toggle{display:flex;align-items:center;gap:6px}
+.password-eye{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.password-eye circle{transform-origin:12px 12px;transition:scale .25s cubic-bezier(.22,1,.36,1)}
+.password-eye-lid{stroke-dasharray:1;stroke-dashoffset:0;transition:stroke-dashoffset .28s cubic-bezier(.22,1,.36,1)}
+.password-input[data-shown=true] .password-eye-lid{stroke-dashoffset:1}
+.password-input[data-shown=false] .password-eye circle{scale:.6}
+.password-meter{display:flex;align-items:center;gap:10px;margin-top:2px;font-size:13px;color:var(--smoke)}
+.password-meter-bars{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;width:132px}
+.password-meter-bars i{height:4px;border-radius:2px;background:var(--line-2);overflow:hidden;position:relative}
+.password-meter-bars i::after{content:'';position:absolute;inset:0;background:var(--meter,var(--danger));transform:scaleX(0);transform-origin:left;transition:transform .3s cubic-bezier(.22,1,.36,1),background-color .3s ease}
+.password-meter.is-1{--meter:var(--danger)}
+.password-meter.is-2{--meter:var(--brass)}
+.password-meter.is-3,.password-meter.is-4{--meter:var(--exit)}
+.password-meter.is-1 i:nth-child(-n+1)::after,.password-meter.is-2 i:nth-child(-n+2)::after,.password-meter.is-3 i:nth-child(-n+3)::after,.password-meter.is-4 i::after{transform:scaleX(1)}
+.password-meter-bars i:nth-child(2)::after{transition-delay:.05s}
+.password-meter-bars i:nth-child(3)::after{transition-delay:.1s}
+.password-meter-bars i:nth-child(4)::after{transition-delay:.15s}
+@media(prefers-reduced-motion:no-preference){
+  .password-input[data-shown=true] input{animation:password-reveal .32s ease-out}
+  form[data-shake=a] .has-error input,form[data-shake=a] .form-error{animation:shake-a .42s cubic-bezier(.36,.07,.19,.97)}
+  form[data-shake=b] .has-error input,form[data-shake=b] .form-error{animation:shake-b .42s cubic-bezier(.36,.07,.19,.97)}
+}
+@keyframes password-reveal{from{filter:blur(4px);letter-spacing:.18em}}
+@keyframes shake-a{20%,60%{translate:-6px 0}40%,80%{translate:5px 0}}
+@keyframes shake-b{20%,60%{translate:-6px 0}40%,80%{translate:5px 0}}
+@media(prefers-reduced-motion:reduce){.password-eye circle,.password-eye-lid,.password-meter-bars i::after{transition:none}}
+
+/* ---- "Know the view before you pay" (Landing.tsx) ----
+   While the three points scroll past, the pinned little screen is seen from
+   three seats in turn: close and steep from the front left, square on from
+   the middle, small over rows of heads from the back right. A seat map dot
+   and the caption follow along. Without scroll timelines (or with reduced
+   motion) it simply shows the middle seat. */
+.before .before-stage{position:sticky;top:96px;display:grid;gap:28px}
+.before .before-stage h2{position:static}
+.before-view{position:relative;max-width:440px;aspect-ratio:16/10;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:#0a0605;perspective:700px;box-shadow:0 24px 48px -24px rgba(0,0,0,.7)}
+.before-room{position:absolute;inset:-6% -10%;transform:rotateY(0deg) scale(1.08);transform-origin:50% 40%}
+.before-room img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;filter:brightness(.85)}
+/* Silhouettes of the rows in front: round heads along the bottom edge. */
+.before-heads{position:absolute;left:-5%;right:-5%;bottom:-2%;height:34%;opacity:.55;background:radial-gradient(ellipse 15px 19px at 50% 100%,#050302 98%,transparent) 0 100%/38px 100% repeat-x,radial-gradient(ellipse 12px 15px at 50% 100%,#0b0605 98%,transparent) 19px 62%/31px 100% repeat-x;transform-origin:50% 100%}
+.before-map{position:absolute;right:10px;bottom:10px;width:52px;height:34px;border-radius:3px;background:rgba(10,6,5,.75) radial-gradient(circle,rgba(239,222,195,.32) 1px,transparent 1.6px) 3px 3px/7px 7px}
+.before-map::before{content:'';position:absolute;left:6px;right:6px;top:-5px;height:2px;border-radius:2px;background:var(--beam);opacity:.7}
+.before-map i{position:absolute;left:calc(50% - 3px);top:calc(50% - 3px);width:7px;height:7px;border-radius:50%;background:var(--brass);box-shadow:0 0 6px var(--brass)}
+.before-captions{position:absolute;left:12px;bottom:10px;display:grid;margin:0;font-size:12px;font-weight:600;color:var(--beam)}
+.before-captions span{grid-area:1/1;opacity:0;text-shadow:0 1px 4px #000}
+.before-captions span:nth-child(2){opacity:1}
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference) and (min-width:901px){
+    .before{view-timeline-name:--know-view}
+    .before-points div{min-height:34vh}
+    .before-room,.before-heads,.before-map i,.before-captions span{animation-timing-function:linear;animation-fill-mode:both;animation-timeline:--know-view;animation-range:contain 0% contain 100%}
+    .before-room{animation-name:view-from-seats}
+    .before-heads{animation-name:heads-from-seats}
+    .before-map i{animation-name:dot-from-seats}
+    .before-captions span:nth-child(1){animation-name:caption-1}
+    .before-captions span:nth-child(2){animation-name:caption-2}
+    .before-captions span:nth-child(3){animation-name:caption-3}
+  }
+}
+@keyframes view-from-seats{
+  0%,12%{transform:translate(9%,5%) rotateY(26deg) rotateX(7deg) scale(1.42)}
+  44%,56%{transform:rotateY(0deg) scale(1.08)}
+  88%,100%{transform:translate(-4%,-2%) rotateY(-12deg) rotateX(-2deg) scale(.86)}
+}
+@keyframes heads-from-seats{0%,12%{opacity:0;scale:1.25}44%,56%{opacity:.55;scale:1}88%,100%{opacity:.85;scale:.8 1.25}}
+@keyframes dot-from-seats{0%,12%{translate:-18px -11px}44%,56%{translate:0 0}88%,100%{translate:16px 12px}}
+@keyframes caption-1{0%,26%{opacity:1}34%,100%{opacity:0}}
+@keyframes caption-2{0%,30%{opacity:0}38%,62%{opacity:1}70%,100%{opacity:0}}
+@keyframes caption-3{0%,66%{opacity:0}74%,100%{opacity:1}}
+@media(max-width:900px){.before .before-stage{position:static}.before-view{max-width:none}}
+
+/* Location step: both ways to find cinemas side by side, so neither falls
+   below the fold on shorter screens. */
+.flow-location{gap:14px;margin-top:22px}
+.flow-location-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+@media(max-width:480px){.flow-location-actions{grid-template-columns:1fr}}
+
+/* While the 3D hall is full screen it covers the page, so the page behind
+   must not scroll. A CSS rule tied to the full-screen hall being on the page
+   (not a style set and later restored in JavaScript) can never be left on. */
+body:has(.hall3d.is-full){overflow:hidden}
+
+/* Smooth scrolling (SmoothScroll.tsx, Lenis): Lenis eases the wheel itself,
+   so the browser's own smooth behaviour must not ease on top of it. */
+html.lenis{scroll-behavior:auto}
+
+/* ---- Cover Flow (CoverFlow.tsx) ----
+   The films stand in one row on a dark stage. Each cover is the subject of its
+   own inline view timeline (--cover), so where it sits in the row decides its
+   pose: in the middle it faces you under the projector; to either side it
+   turns towards the middle, steps back and dims. The track carries the one
+   shared perspective, so the whole row shares a vanishing point.
+   Without scroll timelines (or with reduced motion) it is a plain snapping row. */
+.coverflow{--cover-w:clamp(240px,min(26vw,calc((100svh - 300px) * .667)),360px);position:relative;margin-top:6px;overflow-x:clip}
+.coverflow-stage{position:relative;isolation:isolate}
+.coverflow-track{position:relative;z-index:1;display:flex;gap:22px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;padding:24px calc(50% - var(--cover-w)/2) 40px;user-select:none;-webkit-user-select:none;cursor:grab}
+.coverflow-track::-webkit-scrollbar{display:none}
+.coverflow-track[data-dragging]{scroll-snap-type:none;cursor:grabbing}
+.coverflow-track[data-dragging] .show-card-link{cursor:grabbing}
+.coverflow-track img{-webkit-user-drag:none}
+.cover{position:relative;flex:0 0 var(--cover-w);scroll-snap-align:center;display:flex}
+.cover>.show{flex:1;width:100%}
+.coverflow .show-card-link{cursor:pointer}
+.coverflow-controls{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:-18px;position:relative;z-index:2}
+.coverflow-controls button{display:grid;place-items:center;width:44px;height:44px;border:1px solid rgba(239,222,195,.22);background:transparent;color:var(--beam,#F4EEE2);cursor:pointer;transition:border-color 180ms ease,background-color 180ms ease,opacity 180ms ease}
+.coverflow-controls button:hover:not(:disabled){border-color:var(--brass);background:rgba(210,163,92,.1)}
+.coverflow-controls button:focus-visible{outline:3px solid var(--brass);outline-offset:3px}
+.coverflow-controls button:disabled{opacity:.3;cursor:default}
+.coverflow-controls svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.coverflow-count{min-width:72px;text-align:center;color:rgba(239,222,195,.62);font-variant-numeric:tabular-nums}
+.coverflow-count b{color:var(--brass);font-weight:600}
+/* The whole section fits one screen: a tighter card and head in the row. */
+.shows:has(.coverflow) .shows-head{margin-bottom:18px}
+.shows:has(.coverflow) .movie-switch{margin-bottom:8px}
+.coverflow .show-art{aspect-ratio:2/3}
+/* The details sit on the poster's foot, over a fade, like a one-sheet. */
+.coverflow .show-content{position:absolute;inset:auto 0 0;z-index:1;flex:none;gap:6px;padding:72px 20px 18px;background:linear-gradient(180deg,transparent,rgba(17,12,11,.78) 38%,rgba(17,12,11,.96));pointer-events:none}
+.coverflow .show-main{flex:none}
+.coverflow .show-main h3{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:clamp(24px,2vw,32px);text-shadow:0 2px 12px #000a}
+.coverflow .show-main p{color:rgba(239,222,195,.78)}
+.coverflow .show-discover{display:none}
+.coverflow .show-art-tag{top:14px;bottom:auto}
+@media(max-width:600px){.coverflow{--cover-w:min(74vw,320px)}.coverflow-track{gap:14px}}
+
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .coverflow-track{gap:0;perspective:1300px;perspective-origin:50% 42%;mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent)}
+    .cover{view-timeline:--cover inline;transform-style:preserve-3d;animation:cover-depth linear both;animation-timeline:view(inline)}
+    .landing .coverflow .show{animation:cover-turn linear both;animation-timeline:--cover;animation-range:normal;transform-origin:50% 50%;will-change:transform}
+    /* Hover lift and pointer tilt belong to the grid; here the row poses the card. */
+    .landing .coverflow .show:hover{box-shadow:none}
+    .landing .coverflow .show-content{animation:cover-caption linear both;animation-timeline:--cover}
+
+    /* The projector: a soft cone falling on the middle film, and the pool of
+       light it leaves on the stage floor. */
+    .coverflow-stage::before{content:'';position:absolute;z-index:2;left:50%;top:-12px;width:calc(var(--cover-w)*2.6);height:82%;translate:-50% 0;pointer-events:none;background:conic-gradient(from 171deg at 50% 0%,transparent,rgba(255,244,224,.24) 6deg 12deg,transparent 18deg),conic-gradient(from 158deg at 50% 0%,transparent,rgba(255,232,196,.26) 14deg 30deg,transparent 44deg);mask-image:linear-gradient(180deg,#000 10%,transparent);mix-blend-mode:screen}
+    .coverflow-stage::after{content:'';position:absolute;z-index:0;left:50%;bottom:22px;width:calc(var(--cover-w)*2.6);height:90px;translate:-50% 0;pointer-events:none;background:radial-gradient(closest-side,rgba(210,163,92,.26),rgba(210,163,92,.08) 55%,transparent)}
+  }
+}
+/* 0% = the film has just come in on the right, 100% = it is leaving on the
+   left, 50% = dead centre. */
+@keyframes cover-turn{
+  0%{transform:translateX(-62%) translateZ(-260px) rotateY(-56deg);filter:brightness(.32) saturate(.7)}
+  36%{transform:translateX(-18%) translateZ(-120px) rotateY(-50deg);filter:brightness(.55) saturate(.85)}
+  50%{transform:translateX(0) translateZ(40px) rotateY(0deg);filter:brightness(1) saturate(1)}
+  64%{transform:translateX(18%) translateZ(-120px) rotateY(50deg);filter:brightness(.55) saturate(.85)}
+  100%{transform:translateX(62%) translateZ(-260px) rotateY(56deg);filter:brightness(.32) saturate(.7)}
+}
+/* The middle film sits in front of its neighbours. */
+@keyframes cover-depth{0%,100%{z-index:1}50%{z-index:60}}
+/* Only the film in the light has its details readable. */
+@keyframes cover-caption{0%,38%{opacity:.25}50%{opacity:1}62%,100%{opacity:.25}}
+/* Short laptop screens: the whole card already opens the film, so its
+   "Explore the film" line gives way to keep the row on one screen. */
+
+/* ---- The spotlight itself (CoverFlow.tsx) ----
+   A small can light hangs over the middle film. The first time the row comes
+   into view it stutters on like a real lamp, the beam drops down onto the
+   film, the floor pool warms up, and dust drifts through the light. */
+.coverflow-lamp,.coverflow-dust{display:none}
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .coverflow{margin-top:34px}
+    .coverflow-lamp{display:block;position:absolute;z-index:3;left:50%;top:-40px;width:56px;height:30px;translate:-50% 0;pointer-events:none}
+    /* the rod it hangs from */
+    .coverflow-lamp::before{content:'';position:absolute;left:50%;bottom:100%;width:2px;height:18px;translate:-50% 0;background:linear-gradient(transparent,#4a3b31)}
+    /* the can */
+    .coverflow-lamp::after{content:'';position:absolute;inset:0 9px 5px;border-radius:8px 8px 2px 2px;background:linear-gradient(90deg,#120e0c,#5a483b 38%,#2a201b 70%,#120e0c);box-shadow:inset 0 1px 0 rgba(255,230,190,.25),0 4px 12px #0009}
+    /* the lens, and its glow */
+    .coverflow-lamp i{position:absolute;z-index:1;left:50%;bottom:1px;width:38px;height:10px;translate:-50% 0;border-radius:50%;background:radial-gradient(closest-side,#fffdf7,#ffe9c2 55%,rgba(255,210,150,0));box-shadow:0 0 14px 5px rgba(255,226,180,.65),0 8px 48px 18px rgba(255,200,140,.3)}
+    .coverflow-dust{display:block;position:absolute;z-index:2;left:50%;top:0;width:calc(var(--cover-w)*1.1);height:62%;translate:-50% 0;pointer-events:none}
+    .coverflow-dust i{position:absolute;width:3px;height:3px;border-radius:50%;background:rgba(255,238,210,.85);box-shadow:0 0 6px rgba(255,220,170,.7);opacity:0}
+    .coverflow-dust i:nth-child(1){left:47%;top:14%;animation-delay:.2s!important;animation-duration:7s!important}
+    .coverflow-dust i:nth-child(2){left:55%;top:30%;animation-delay:2.4s!important}
+    .coverflow-dust i:nth-child(3){left:38%;top:52%;animation-delay:1.1s!important;animation-duration:11s!important}
+    .coverflow-dust i:nth-child(4){left:64%;top:66%;animation-delay:3.6s!important}
+    .coverflow-dust i:nth-child(5){left:30%;top:80%;animation-delay:5s!important;animation-duration:8s!important}
+    .coverflow-dust i:nth-child(6){left:52%;top:72%;animation-delay:.9s!important;animation-duration:12s!important}
+
+    /* Off until the row is in view... */
+    .coverflow-stage:not([data-lit])::before,.coverflow-stage:not([data-lit])::after{opacity:0}
+    .coverflow-stage:not([data-lit]) .coverflow-lamp i{opacity:.12}
+    /* ...then on, with a stutter. */
+    .coverflow-stage[data-lit] .coverflow-lamp i{animation:lamp-on 1.3s linear both,lamp-hum 6s ease-in-out 1.6s infinite alternate}
+    .coverflow-stage[data-lit]::before{animation:beam-on 1.3s ease-out both,beam-breathe 6s ease-in-out 1.6s infinite alternate}
+    .coverflow-stage[data-lit]::after{animation:pool-on 1.4s ease-out .35s both}
+    .coverflow-stage[data-lit] .coverflow-dust i{animation:mote-drift 9s linear infinite}
+  }
+}
+@media(max-width:600px){.coverflow-lamp::before{display:none}}
+@keyframes lamp-on{0%{opacity:.12}7%{opacity:1}12%{opacity:.18}19%{opacity:.95}25%{opacity:.3}36%,100%{opacity:1}}
+@keyframes beam-on{0%{opacity:0;clip-path:inset(0 0 100% 0)}7%{opacity:.85}12%{opacity:.1}19%{opacity:.8}25%{opacity:.2}36%{opacity:1;clip-path:inset(0 0 55% 0)}100%{opacity:1;clip-path:inset(0 0 0 0)}}
+@keyframes beam-breathe{from{opacity:1}to{opacity:.8}}
+@keyframes lamp-hum{from{filter:brightness(1)}to{filter:brightness(.88)}}
+@keyframes pool-on{from{opacity:0;scale:.6 1}to{opacity:1;scale:1 1}}
+@keyframes mote-drift{0%{opacity:0;translate:0 0}18%{opacity:.85}75%{opacity:.5}100%{opacity:0;translate:16px -46px}}
+
+/* ---- The lamp swings when the film in the middle changes (CoverFlow.tsx) ----
+   Lamp and beam turn about the same point, the top of the rod, so the light
+   sweeps with the lamp; the pool on the floor slides after it. --swing is
+   1 (next film, came in from the right) or -1, and the lamp first swings
+   towards that side, then settles like a pendulum. */
+@supports (animation-timeline:view()){
+  @media(prefers-reduced-motion:no-preference){
+    .coverflow-lamp{transform-origin:50% -18px}
+    .coverflow-stage::before{transform-origin:50% -46px}
+    .coverflow-stage[data-lit][data-swing=a] .coverflow-lamp{animation:lamp-swing-a 1.7s ease-in-out}
+    .coverflow-stage[data-lit][data-swing=b] .coverflow-lamp{animation:lamp-swing-b 1.7s ease-in-out}
+    .coverflow-stage[data-lit][data-swing=a]::before{animation:beam-on 1.3s ease-out both,beam-breathe 6s ease-in-out 1.6s infinite alternate,lamp-swing-a 1.7s ease-in-out}
+    .coverflow-stage[data-lit][data-swing=b]::before{animation:beam-on 1.3s ease-out both,beam-breathe 6s ease-in-out 1.6s infinite alternate,lamp-swing-b 1.7s ease-in-out}
+    .coverflow-stage[data-lit][data-swing=a]::after{animation:pool-on 1.4s ease-out .35s both,pool-swing-a 1.7s ease-in-out}
+    .coverflow-stage[data-lit][data-swing=b]::after{animation:pool-on 1.4s ease-out .35s both,pool-swing-b 1.7s ease-in-out}
+  }
+}
+@keyframes lamp-swing-a{0%{rotate:0deg}18%{rotate:calc(var(--swing,1) * -8deg)}42%{rotate:calc(var(--swing,1) * 5deg)}63%{rotate:calc(var(--swing,1) * -2.6deg)}82%{rotate:calc(var(--swing,1) * 1deg)}100%{rotate:0deg}}
+@keyframes lamp-swing-b{0%{rotate:0deg}18%{rotate:calc(var(--swing,1) * -8deg)}42%{rotate:calc(var(--swing,1) * 5deg)}63%{rotate:calc(var(--swing,1) * -2.6deg)}82%{rotate:calc(var(--swing,1) * 1deg)}100%{rotate:0deg}}
+@keyframes pool-swing-a{0%{left:50%}18%{left:calc(50% + var(--swing,1) * 46px)}42%{left:calc(50% - var(--swing,1) * 28px)}63%{left:calc(50% + var(--swing,1) * 14px)}82%{left:calc(50% - var(--swing,1) * 5px)}100%{left:50%}}
+@keyframes pool-swing-b{0%{left:50%}18%{left:calc(50% + var(--swing,1) * 46px)}42%{left:calc(50% - var(--swing,1) * 28px)}63%{left:calc(50% + var(--swing,1) * 14px)}82%{left:calc(50% - var(--swing,1) * 5px)}100%{left:50%}}
