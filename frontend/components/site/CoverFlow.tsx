@@ -1,6 +1,6 @@
 'use client';
 
-import { Children, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { play } from '../sound/sound';
 
 /**
@@ -13,7 +13,12 @@ import { play } from '../sound/sound';
  * "click a film at the side to bring it to the middle; click the middle one
  * to open it".
  */
-export function CoverFlow({ label, children }: { label: string; children: ReactNode }) {
+export function CoverFlow({ label, filter = '', children }: {
+  label: string;
+  /** What the row is filtered by: when it changes, the row starts again at its first film. */
+  filter?: string;
+  children: ReactNode;
+}) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; left: number; start: number; moved: boolean } | null>(null);
   const swallowClick = useRef(false);
@@ -112,6 +117,17 @@ export function CoverFlow({ label, children }: { label: string; children: ReactN
     // nearest() only reads the DOM.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A new search shows its first match. Quietly: the lamp's swing and tick are
+  // for the visitor moving along the row, not for every letter typed.
+  const shownFilter = useRef(filter);
+  useLayoutEffect(() => {
+    if (shownFilter.current === filter) return;
+    shownFilter.current = filter;
+    if (track.current) track.current.scrollLeft = 0;
+    previous.current = 0;
+    setIndex(0);
+  }, [filter]);
 
   return (
     <div className="coverflow" role="region" aria-roledescription="carousel" aria-label={label}>

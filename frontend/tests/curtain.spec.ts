@@ -13,10 +13,10 @@ async function openHome(page: Page) {
     // clicked, so the rule is played out here.)
     let allowed = false;
     for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { allowed = true; }, { capture: true });
-    const state = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'state')!;
-    Object.defineProperty(BaseAudioContext.prototype, 'state', { get() { return allowed ? state.get!.call(this) : 'suspended'; } });
-    const resume = AudioContext.prototype.resume;
-    AudioContext.prototype.resume = function () { return allowed ? resume.call(this) : new Promise<void>(() => {}); };
+    // The machine's own audio is left out: on a busy one it can take seconds to
+    // start, and the app rightly skips a sound that would come late.
+    Object.defineProperty(BaseAudioContext.prototype, 'state', { get: () => (allowed ? 'running' : 'suspended') });
+    AudioContext.prototype.resume = () => (allowed ? Promise.resolve() : new Promise<void>(() => {}));
     // Count the curtain rings' oscillators, to know the opening was played.
     const w = window as unknown as { rings: number };
     w.rings = 0;
@@ -27,17 +27,23 @@ async function openHome(page: Page) {
   await page.route('**/api/movies/upcoming', route => route.fulfill({ json: { movies: [] } }));
   await page.goto('/');
 }
+/** The page's time then moves only when told to, so a busy machine can't run into the 8 seconds the curtains wait. */
+async function stopClock(page: Page) {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+}
 const rings = (page: Page) => page.evaluate(() => (window as unknown as { rings: number }).rings);
 
 test.describe('with motion', () => {
   test.use({ reducedMotion: 'no-preference' });
 
   test('the curtains wait for a click, then open with their sound', async ({ page }) => {
+    await stopClock(page);
     await openHome(page);
     const cue = page.getByRole('button', { name: 'Start the show' });
     await expect(cue).toBeVisible();
     const lobby = page.locator('.lobby');
-    await page.waitForTimeout(3500); // longer than the whole opening
+    await page.clock.runFor(3500); // longer than the whole opening
     await expect(lobby).toHaveAttribute('data-curtain', 'css');
     await expect(lobby).toHaveAttribute('data-hold', 'true');
     expect(await rings(page)).toBe(0);
@@ -47,7 +53,21 @@ test.describe('with motion', () => {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect(cue).toBeHidden();
     await expect.poll(() => rings(page)).toBeGreaterThan(10);
-    await expect(lobby).toHaveAttribute('data-curtain', 'static', { timeout: 15000 });
+    await page.clock.runFor(3500);
+    await expect(lobby).toHaveAttribute('data-curtain', 'static');
+  });
+
+  test('left alone, they open by themselves, silently', async ({ page }) => {
+    await stopClock(page);
+    await openHome(page);
+    const cue = page.getByRole('button', { name: 'Start the show' });
+    await expect(cue).toBeVisible();
+    await expect(page.locator('.lobby')).toHaveAttribute('data-curtain', 'css');
+    await page.clock.runFor(8500);
+    await expect(cue).toBeHidden();
+    await page.clock.runFor(3500);
+    await expect(page.locator('.lobby')).toHaveAttribute('data-curtain', 'static');
+    expect(await rings(page)).toBe(0);
   });
 
   test('scrolling on opens them silently', async ({ page }) => {

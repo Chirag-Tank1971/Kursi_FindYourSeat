@@ -7,7 +7,7 @@ test('movie, format, location and showtime lead to the seat map', async ({ page 
   await page.getByRole('button', { name: 'View details for Kursi Launch Night' }).click();
   await page.getByRole('button', { name: 'Book your seat' }).click();
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.getByRole('button', { name: /^3D/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('State').fill('Maharashtra');
   await page.getByLabel('City', { exact: true }).fill('Mumbai');

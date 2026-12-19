@@ -15,10 +15,12 @@
  *
  * Performance (why it stays smooth on a laptop or phone):
  * - Seats are a few InstancedMeshes: a handful of draw calls for 500 seats.
+ *   Only those within a few metres use the detailed models.
  * - Floors and panels are merged into single meshes; no real-time shadows
  *   (ambient occlusion fakes contact shadows, in high quality only).
  * - Textures (~150 KB) and the film (~4 MB) load after the hall is visible.
- * - Quality steps down automatically when frames drop; nothing renders while
+ * - Quality and resolution follow the frame rate (quality-governor.ts);
+ *   nothing renders while
  *   the hall is off-screen; reduced motion shows a still and renders on demand.
  */
 
@@ -28,8 +30,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { quiltLeather } from './cinema-recliner';
 import { SeatPlan } from './SeatPlan';
 import type { PartyMember } from '../party/types';
+import { orbitLimits } from './camera-bounds';
+import { Governor, levelsFor, startLevel } from './quality-governor';
 import { bestViewZone, computeHallLayout, findTogether, groupScore, seatScore, HALL, SCORE, type HallLayout, type SeatPlacement, type SeatScore } from './seat-layout';
 import { categoryColor, categoryLabel } from './seat-category';
 import {
@@ -44,7 +49,6 @@ import {
   WallWashes,
   worldUVs,
   type CinemaTextures,
-  type Quality,
 } from './cinema-realism';
 import {
   Audience,
@@ -55,6 +59,7 @@ import {
   SEAT_KINDS,
   SEAT_SIDE_X,
   seatKind,
+  type SeatModel,
   type AudienceSpot,
   type PlaqueSpot,
   type SeatKind,
@@ -118,7 +123,7 @@ function HouseLights({ seated, reducedMotion }: { seated: boolean; reducedMotion
 }
 
 const SEAT_COLORS = {
-  available: '#a3232d', // classic cinema red velvet
+  available: '#a52c3b', // crimson cinema fabric
   mine: '#d6ed76', // brand lime: unmistakable against red
   taken: '#3d3a3b',
 };
@@ -1126,8 +1131,9 @@ const lightPicks: THREE.Material['onBeforeCompile'] = shader => {
 
 // One uniform per seat model, shared by its upholstery and trim. Only the
 // hovered instance emits light; no duplicate meshes or additional draw calls.
-function seatHighlight(hover: THREE.IUniform<number>, picks = false): THREE.Material['onBeforeCompile'] {
+function seatHighlight(hover: THREE.IUniform<number>, picks = false, quilted = false): THREE.Material['onBeforeCompile'] {
   return (shader, renderer) => {
+    if (quilted) quiltLeather(shader);
     if (picks) lightPicks(shader, renderer);
     shader.uniforms.hoveredSeat = hover;
     shader.vertexShader = `uniform float hoveredSeat;\nvarying float vSeatHover;\n${shader.vertexShader}`
@@ -1140,64 +1146,68 @@ function seatHighlight(hover: THREE.IUniform<number>, picks = false): THREE.Mate
         #include <emissivemap_fragment>
         // Visible even with mobile post-processing disabled; bloom adds a
         // soft halo at higher quality. Keep the surface shading underneath.
-        totalEmissiveRadiance += vec3(1.0, 0.55, 0.12) * 1.8 * vSeatHover;
+        // Close up a flat glow would hide the chair, so there it gathers on the
+        // edges and in the folds that turn away from the viewer.
+        float seatEdge = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+        float seatGlow = mix(0.22 + 1.1 * seatEdge * seatEdge, 1.8, smoothstep(2.0, 7.0, length(vViewPosition)));
+        totalEmissiveRadiance += vec3(1.0, 0.55, 0.12) * seatGlow * vSeatHover;
       `);
   };
 }
 
-function upholsteryMaterial(kind: SeatKind, textures: CinemaTextures | null, fallbackWeave: THREE.Texture, hover: THREE.IUniform<number>) {
+function upholsteryMaterial(batch: Batch, textures: CinemaTextures | null, fallbackWeave: THREE.Texture, hover: THREE.IUniform<number>) {
   const t = textures?.seat;
   const highlight = seatHighlight(hover, true);
+  const kind = kindOf(batch);
+  // From a distance the weave's relief and the fibres' sheen are smaller than
+  // a pixel, but still cost as much to work out: keep only the colour.
+  if (isFar(batch) && t)
+    return <meshStandardMaterial onBeforeCompile={highlight} key="far" vertexColors map={kind === 'recliner' ? t.leatherColor : t.fabricColor} roughness={kind === 'recliner' ? 0.6 : 0.9} />;
   switch (kind) {
     case 'classic':
-      // Hard-wearing woven fabric (moquette): matt, a visible weave, no sheen.
-      return t
-        ? <meshStandardMaterial onBeforeCompile={highlight} key="woven" map={t.wovenColor} roughness={0.96} normalMap={t.wovenNormal} normalScale={[0.55, 0.55]} />
-        : <meshStandardMaterial onBeforeCompile={highlight} key="plain" roughness={0.96} bumpMap={fallbackWeave} bumpScale={0.012} />;
     case 'prime':
-      // Velvet: pile relief, varying roughness, and "sheen" (the soft bright
-      // rim real velvet shows where it turns away from the light).
-      return t
-        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="velvet" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.7, 0.7]} sheen={1} sheenRoughness={0.55} sheenColor="#e0a7a7" />
-        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.92} sheen={0.65} sheenRoughness={0.85} sheenColor="#d4a5a5" bumpMap={fallbackWeave} bumpScale={0.018} />;
     case 'premium':
-      // Deeper, glossier plush velvet.
+      // Heathered weave: matt, with a faint soft rim of sheen from the fibres.
+      // `vertexColors`: the contact shadows painted into the chair (cinema-chair.ts).
       return t
-        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="plush" map={t.velvetColor} roughness={1} roughnessMap={t.velvetRough} normalMap={t.velvetNormal} normalScale={[0.95, 0.95]} sheen={1} sheenRoughness={0.4} sheenColor="#f2bcbc" />
-        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.9} sheen={0.8} sheenRoughness={0.6} sheenColor="#e0b0b0" />;
+        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="fabric" vertexColors map={t.fabricColor} roughness={0.94} normalMap={t.fabricNormal} normalScale={[0.6, 0.6]} sheen={0.5} sheenRoughness={0.6} sheenColor="#c98a90" />
+        : <meshStandardMaterial onBeforeCompile={highlight} key="plain" vertexColors roughness={0.94} bumpMap={fallbackWeave} bumpScale={0.012} />;
     case 'recliner':
-      // Pebble-grain leather with a light protective top coat.
+      // Pebble-grain leather with a light protective top coat, quilted in
+      // diamonds. (three reuses a shader when the code that edits it looks the
+      // same, so the quilted one needs a name of its own.)
       return t
-        ? <meshPhysicalMaterial onBeforeCompile={highlight} key="leather" map={t.leatherColor} roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
-        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
+        ? <meshPhysicalMaterial onBeforeCompile={seatHighlight(hover, true, true)} customProgramCacheKey={() => 'quilted'} key="leather" vertexColors map={t.leatherColor} roughness={0.95} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.85, 0.85]} clearcoat={0.3} clearcoatRoughness={0.45} />
+        : <meshPhysicalMaterial onBeforeCompile={highlight} key="plain" vertexColors roughness={0.55} clearcoat={0.25} clearcoatRoughness={0.45} />;
   }
 }
 
-/** Everything else on the model: plastic, metal or black leather. */
-function trimMaterial(kind: SeatKind, textures: CinemaTextures | null, hover: THREE.IUniform<number>) {
-  const t = textures?.seat;
-  switch (kind) {
-    case 'classic':
-      return <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} color="#151416" roughness={0.6} metalness={0} />; // moulded plastic
-    case 'prime':
-      return <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} color={COLORS.frame} roughness={0.38} metalness={0.55} />; // powder-coated metal
-    case 'premium':
-    case 'recliner':
-      return t
-        ? <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} key="leather" color="#1c191a" roughness={0.9} roughnessMap={t.leatherRough} normalMap={t.leatherNormal} normalScale={[0.8, 0.8]} />
-        : <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} key="plain" color="#1c191a" roughness={0.6} />;
-  }
+/** Everything else on the model: satin plastic, steel, slate. The colours are in the vertices. */
+function trimMaterial(hover: THREE.IUniform<number>) {
+  return <meshStandardMaterial onBeforeCompile={seatHighlight(hover)} vertexColors roughness={0.48} metalness={0} />;
 }
 
 /**
- * All seats, drawn with one pair of instanced meshes per model (classic,
- * prime, premium, recliner): eight draw calls for the whole hall. Instance
+ * Seats are drawn in batches: each kind has a detailed model for the seats
+ * around the camera and a light one for the rest of the hall.
+ */
+type Batch = SeatKind | `${SeatKind}-far`;
+const BATCHES: Batch[] = SEAT_KINDS.flatMap((kind): Batch[] => [kind, `${kind}-far`]);
+const isFar = (batch: Batch) => batch.endsWith('-far');
+const kindOf = (batch: Batch) => batch.replace('-far', '') as SeatKind;
+const NEAR_METRES = 6.5;
+
+/**
+ * All seats, drawn with one pair of instanced meshes per batch: at most
+ * sixteen draw calls for the whole hall. Instance
  * ids are local to each model's mesh; `groups` maps them back to seat indices.
  */
 function SeatInstances({ seats, layout, selected, own, suggested, best, focusedId, onHover, onPick, arrivals, reducedMotion }: SeatsProps) {
   const models = useMemo(() => {
-    const result = makeSeatModels();
-    for (const kind of SEAT_KINDS) {
+    const near = makeSeatModels();
+    const far = makeSeatModels(true);
+    const result = Object.fromEntries(BATCHES.map((batch) => [batch, isFar(batch) ? far[kindOf(batch)] : near[kindOf(batch)]])) as Record<Batch, SeatModel>;
+    for (const kind of BATCHES) {
       // Reject rays outside each part's bounds before checking its triangles.
       // Picking uses the rendered geometry, with no oversized proxy volumes.
       result[kind].upholstery.computeBoundingBox();
@@ -1207,30 +1217,53 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
   }, []);
   const fallbackWeave = useMemo(makeFabricTexture, []);
   const textures = useCinemaTextures();
-  const upholstery = useRef<Partial<Record<SeatKind, THREE.InstancedMesh | null>>>({});
-  const trim = useRef<Partial<Record<SeatKind, THREE.InstancedMesh | null>>>({});
+  const upholstery = useRef<Partial<Record<Batch, THREE.InstancedMesh | null>>>({});
+  const trim = useRef<Partial<Record<Batch, THREE.InstancedMesh | null>>>({});
   const hovered = useRef<number | null>(null);
-  const hoverUniforms = useMemo<Record<SeatKind, THREE.IUniform<number>>>(() => ({
-    classic: { value: -1 }, prime: { value: -1 }, premium: { value: -1 }, recliner: { value: -1 },
+  const hoverUniforms = useMemo<Record<Batch, THREE.IUniform<number>>>(() => ({
+    ...Object.fromEntries(BATCHES.map((batch) => [batch, { value: -1 }])) as Record<Batch, THREE.IUniform<number>>,
   }), []);
   const invalidate = useThree((state) => state.invalidate);
   const gl = useThree((state) => state.gl);
   useEffect(() => () => {
-    for (const kind of SEAT_KINDS) { models[kind].upholstery.dispose(); models[kind].trim.dispose(); }
+    for (const kind of BATCHES) { models[kind].upholstery.dispose(); models[kind].trim.dispose(); }
   }, [models]);
   useEffect(() => () => fallbackWeave.dispose(), [fallbackWeave]);
 
-  // Seat indices per model, in instance order.
+  // Which seats are close enough to the camera to need the detailed model.
+  const [near, setNear] = useState<ReadonlySet<string>>(() => new Set());
+  const measured = useRef<{ at: THREE.Vector3; layout: HallLayout } | null>(null);
+  useFrame(({ camera }) => {
+    const last = measured.current;
+    if (last && last.layout === layout && last.at.distanceToSquared(camera.position) < 1) return;
+    measured.current = { at: camera.position.clone(), layout };
+    const next = new Set<string>();
+    for (const [id, { position: [x, y, z] }] of layout.seats)
+      if ((camera.position.x - x) ** 2 + (camera.position.y - y - 0.6) ** 2 + (camera.position.z - z) ** 2 < NEAR_METRES ** 2) next.add(id);
+    if (next.size !== near.size || [...next].some((id) => !near.has(id))) setNear(next);
+  });
+
+  // Seat indices per model, in instance order, and how many of each kind.
   const groups = useMemo(() => {
-    const result: Record<SeatKind, number[]> = { classic: [], prime: [], premium: [], recliner: [] };
-    seats.forEach((seat, i) => result[seatKind(seat.category)].push(i));
+    const result = Object.fromEntries(BATCHES.map((batch) => [batch, [] as number[]])) as Record<Batch, number[]>;
+    seats.forEach((seat, i) => {
+      const kind = seatKind(seat.category);
+      const batch: Batch = near.has(seat.id) ? kind : `${kind}-far`;
+      result[batch].push(i);
+    });
     return result;
-  }, [seats]);
+  }, [seats, near]);
+  // Where each seat index sits in its batch.
+  const slots = useMemo(() => {
+    const result = new Map<number, { batch: Batch; local: number }>();
+    for (const batch of BATCHES) groups[batch].forEach((index, local) => result.set(index, { batch, local }));
+    return result;
+  }, [groups]);
 
   // Positions: when the layout changes or you sit down somewhere.
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
-    for (const kind of SEAT_KINDS) {
+    for (const kind of BATCHES) {
       const meshes = [upholstery.current[kind], trim.current[kind]].filter((m): m is THREE.InstancedMesh => !!m);
       if (!meshes.length) continue;
       groups[kind].forEach((seatIndex, i) => {
@@ -1245,6 +1278,9 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
         for (const m of meshes) m.setMatrixAt(i, dummy.matrix);
       });
       for (const m of meshes) {
+        // Buffers hold every seat of the kind; only this batch's are drawn.
+        m.count = groups[kind].length;
+        m.visible = m.count > 0;
         m.instanceMatrix.needsUpdate = true;
         // Raycasting uses the bounding sphere of all instances; refresh it.
         m.computeBoundingSphere();
@@ -1307,7 +1343,7 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
         dots.instanceColor.needsUpdate = true;
       }
     }
-    for (const kind of SEAT_KINDS) {
+    for (const kind of BATCHES) {
       const mesh = upholstery.current[kind];
       if (!mesh) continue;
       groups[kind].forEach((seatIndex, i) => {
@@ -1324,12 +1360,12 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
     invalidate();
   }, [seats, groups, baseColor, pipColor, invalidate]);
   useLayoutEffect(paint, [paint]);
-  const fading = useRef<{ seat: number; local: number; kind: SeatKind; start: number }[]>([]);
+  const fading = useRef<{ seat: number; local: number; kind: Batch; start: number }[]>([]);
   useLayoutEffect(() => {
     const now = performance.now() / 1000;
     fading.current = [];
     if (reducedMotion || !arrivals.size) return;
-    for (const kind of SEAT_KINDS) groups[kind].forEach((index, local) => {
+    for (const kind of BATCHES) groups[kind].forEach((index, local) => {
       const seat = seats[index]!;
       const start = arrivals.get(seat.id);
       if (start !== undefined && now - start < 0.7 && seat.state !== 'available' && !own.has(seat.id) && !selected.has(seat.id))
@@ -1357,8 +1393,8 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
     if (hovered.current === index) return;
     const previous = hovered.current;
     hovered.current = index;
-    for (const kind of SEAT_KINDS) {
-      hoverUniforms[kind].value = index === null ? -1 : groups[kind].indexOf(index);
+    for (const kind of BATCHES) {
+      hoverUniforms[kind].value = index !== null && slots.get(index)?.batch === kind ? slots.get(index)!.local : -1;
     }
     gl.domElement.style.cursor = index === null ? '' : 'pointer';
     onHover(index);
@@ -1377,10 +1413,10 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
         dots.instanceMatrix.needsUpdate = true;
         if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
       }
-      const kind = seatKind(seat.category);
-      const mesh = upholstery.current[kind];
-      const localIndex = groups[kind].indexOf(seatIndex);
-      if (!mesh || localIndex < 0) continue;
+      const slot = slots.get(seatIndex);
+      const mesh = slot && upholstery.current[slot.batch];
+      if (!slot || !mesh) continue;
+      const localIndex = slot.local;
       const color = baseColor(seat).clone();
       if (seatIndex === index) color.lerp(COLORS.white, 0.35);
       mesh.setColorAt(localIndex, color);
@@ -1396,7 +1432,7 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
   // Camera/layout changes and refreshed instance ordering invalidate the
   // last pointer hit: clear its highlight and tooltip together.
   useEffect(() => {
-    for (const kind of SEAT_KINDS) hoverUniforms[kind].value = -1;
+    for (const kind of BATCHES) hoverUniforms[kind].value = -1;
     if (hovered.current === null) return;
     hovered.current = null;
     gl.domElement.style.cursor = '';
@@ -1427,20 +1463,21 @@ function SeatInstances({ seats, layout, selected, own, suggested, best, focusedI
 
   return (
     <>
-      {SEAT_KINDS.filter((kind) => groups[kind].length).map((kind) => {
+      {BATCHES.map((kind) => {
         const members = groups[kind];
-        return (
+        const capacity = groups[kindOf(kind)].length + groups[`${kindOf(kind)}-far`].length;
+        return capacity > 0 && (
           // A different seat count needs new buffers.
-          <group key={`${kind}:${members.length}`}>
+          <group key={`${kind}:${capacity}`}>
             <instancedMesh
               ref={(mesh) => { upholstery.current[kind] = mesh; }}
-              args={[models[kind].upholstery, undefined, members.length]}
+              args={[models[kind].upholstery, undefined, capacity]}
               {...seatEvents(members)}
             >
               {upholsteryMaterial(kind, textures, fallbackWeave, hoverUniforms[kind])}
             </instancedMesh>
-            <instancedMesh ref={(mesh) => { trim.current[kind] = mesh; }} args={[models[kind].trim, undefined, members.length]} {...seatEvents(members)}>
-              {trimMaterial(kind, textures, hoverUniforms[kind])}
+            <instancedMesh ref={(mesh) => { trim.current[kind] = mesh; }} args={[models[kind].trim, undefined, capacity]} {...seatEvents(members)}>
+              {trimMaterial(hoverUniforms[kind])}
             </instancedMesh>
           </group>
         );
@@ -1480,6 +1517,8 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
   // Has the visitor zoomed or turned the camera since the last automatic move?
   const userMoved = useRef(false);
   const flights = useRef(0);
+  // Tilt of the fitted view while browsing; null in a seat or during a flight.
+  const openTilt = useRef<number | null>(null);
   const previous = useRef<{ focused: SeatPlacement | null; region: readonly SeatPlacement[] | null; layout: HallLayout; reducedMotion: boolean } | null>(null);
 
   useEffect(() => {
@@ -1518,6 +1557,7 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
     }
 
     // Loosen limits during the flight, so they can't bend the path.
+    openTilt.current = null;
     c.minDistance = 0;
     c.maxDistance = Infinity;
     c.minAzimuthAngle = -Infinity;
@@ -1559,19 +1599,32 @@ function CameraRig({ layout, focused, region, reducedMotion }: { layout: HallLay
           c.maxPolarAngle = 2.2;
         } else {
           c.minDistance = 6;
-          // The fitted view is already the whole hall: zooming further out
-          // only shrinks it into a speck (easy to do by accident while
-          // scrolling the page), so out stops just past it.
-          c.maxDistance = pose.position.distanceTo(pose.target) * 1.08;
-          // Limits relative to where the overview starts.
-          c.minAzimuthAngle = c.azimuthAngle - 1.1;
-          c.maxAzimuthAngle = c.azimuthAngle + 1.1;
-          c.minPolarAngle = 0.2;
-          c.maxPolarAngle = 1.35; // stay above the seats
+          // The fitted view is already the whole hall, so that is as far out
+          // as it goes. Turn and tilt are limited every frame, below.
+          c.maxDistance = pose.position.distanceTo(pose.target);
+          openTilt.current = new THREE.Spherical().setFromVector3(pose.position.clone().sub(pose.target)).phi;
         }
       });
   }, [focused, region, layout, reducedMotion, aspect, leftInset]);
   useEffect(() => () => { flights.current++; }, []);
+
+  // Keep the camera between the walls: the further out it is, the less it can
+  // turn and tilt. Runs just before the controls move the camera (they use -1).
+  const aim = useMemo(() => ({ orbit: new THREE.Spherical(), target: new THREE.Vector3() }), []);
+  useFrame(() => {
+    const c = controls.current;
+    if (!c || openTilt.current === null) return;
+    // Where the camera is heading, not where the easing has got to.
+    const { radius, theta, phi } = c.getSpherical(aim.orbit);
+    const limits = orbitLimits(layout, c.getTarget(aim.target), openTilt.current, { distance: radius, azimuth: theta, polar: phi });
+    c.minAzimuthAngle = limits.minAzimuth;
+    c.maxAzimuthAngle = limits.maxAzimuth;
+    c.minPolarAngle = limits.minPolar;
+    c.maxPolarAngle = limits.maxPolar;
+    const turn = THREE.MathUtils.clamp(theta, limits.minAzimuth, limits.maxAzimuth);
+    const tilt = THREE.MathUtils.clamp(phi, limits.minPolar, limits.maxPolar);
+    if (Math.abs(turn - theta) > 1e-4 || Math.abs(tilt - phi) > 1e-4) void c.rotateTo(turn, tilt, true);
+  }, -2);
 
   return <CameraControls ref={controls} makeDefault />;
 }
@@ -1756,9 +1809,9 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
     [ordered, own, focusedId, layout, arrivals],
   );
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [quality, setQuality] = useState<Quality>('standard');
-  // Once the visitor picks a quality themselves, the automatic guard stops.
-  const [qualityChosen, setQualityChosen] = useState(false);
+  // "High detail" or "Standard detail" from the button; null = automatic.
+  const [chosen, setChosen] = useState<'high' | 'standard' | null>(null);
+  const [gpu, setGpu] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
   const [mobile, setMobile] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -1771,17 +1824,26 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
     return () => query.removeEventListener('change', update);
   }, []);
 
-  // Start in high quality on desktop-class machines; phones and small laptops
-  // start in standard. QualityGuard steps down if frames drop, and the button
-  // lets the visitor choose.
   useEffect(() => {
     const device = window.matchMedia('(max-width: 640px), (pointer: coarse)');
     const update = () => setMobile(device.matches);
     update();
-    if (!device.matches && (navigator.hardwareConcurrency ?? 4) >= 8) setQuality('high');
     device.addEventListener('change', update);
     return () => device.removeEventListener('change', update);
   }, []);
+
+  // Quality starts from the graphics chip, then follows the frame rate. The
+  // button limits it to the levels with (or without) the high-detail effects,
+  // but resolution still adapts, so the choice stays as smooth as it can be.
+  const { levels, governor } = useMemo(() => {
+    const levels = levelsFor(typeof window === 'undefined' ? 1 : window.devicePixelRatio, mobile);
+    const standard = levels.findIndex((l) => l.effects === 'standard');
+    const start = chosen === 'high' ? 0 : chosen === 'standard' ? standard : startLevel(levels, gpu ?? '', mobile, reducedMotion);
+    return { levels, governor: new Governor(levels, start, chosen === 'standard' ? standard : 0, chosen === 'high' ? standard - 1 : undefined) };
+  }, [mobile, chosen, gpu, reducedMotion]);
+  const [adapted, setAdapted] = useState<{ governor: Governor; level: number } | null>(null);
+  const level = adapted?.governor === governor ? adapted.level : governor.level;
+  const { effects: quality, dpr } = levels[level]!;
 
   // Nothing to draw (and no film to decode) while the hall is scrolled away.
   useEffect(() => {
@@ -1881,13 +1943,20 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
       <div className={pinned && focusedSeat ? 'hall3d-stage comparing' : 'hall3d-stage'}>
       {pinned && focusedSeat && <figure className="hall3d-pinned"><img src={pinned.image} alt={`Saved view from ${pinned.label}`} /><figcaption>{pinned.label} · Saved view</figcaption></figure>}
       <Canvas
-        onCreated={({ gl, invalidate }) => { renderer.current = { canvas: gl.domElement, invalidate }; }}
+        onCreated={({ gl, invalidate }) => {
+          renderer.current = { canvas: gl.domElement, invalidate };
+          const context = gl.getContext();
+          const info = context.getExtension('WEBGL_debug_renderer_info');
+          setGpu(String(context.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : context.RENDERER)));
+        }}
         // The film needs every frame drawn; with reduced motion (still picture)
         // only changes are drawn, and nothing at all while off-screen.
         frameloop={!visible ? 'never' : reducedMotion ? 'demand' : 'always'}
-        dpr={mobile ? 1 : quality === 'high' ? [1, 1.75] : [1, 1.25]}
+        dpr={dpr}
         camera={{ fov: CAMERA_FOV, near: 0.05, far: 300, position: [0, 20, 60] }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
+        // The effects draw into their own buffers, so smoothing (and depth) on the
+        // canvas itself would cost memory and time without being seen.
+        gl={{ antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }}
         aria-label="3D view of the cinema"
         onPointerMissed={() => setHoverIndex(null)}
       >
@@ -1915,12 +1984,14 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         />
         <CameraRig layout={layout} focused={focusedPlacement} region={region} reducedMotion={reducedMotion} />
         <QualityGuard
-          active={quality === 'high' && !qualityChosen && !reducedMotion && visible}
-          onSlow={() => setQuality('standard')}
+          active={gpu !== null && !reducedMotion && visible}
+          governor={governor}
+          level={level}
+          onLevel={(next) => setAdapted({ governor, level: next })}
         />
         <RowPlaques spots={plaqueSpots} />
         <Audience spots={audienceSpots} frozen={reducedMotion} />
-        <CinemaEffects quality={mobile ? 'standard' : quality} compact={mobile} focus={focusedPlacement ? screenFocus : null} />
+        <CinemaEffects quality={quality} compact={mobile} focus={focusedPlacement ? screenFocus : null} />
       </Canvas>
       <SeatPlan
         seats={ordered}
@@ -2022,8 +2093,8 @@ export default function Hall3D({ seats, selectedIds, ownSeatIds, canSelect, maxS
         {full && selectedIds.length > 0 && (
           <span className="hall3d-count">{selectedIds.length} / {maxSeats} picked</span>
         )}
-        {!mobile && <button className="hall3d-full hall3d-quality" onClick={() => { setQualityChosen(true); setQuality((current) => current === 'high' ? 'standard' : 'high'); }} aria-label={`Visual quality: ${quality}. Switch to ${quality === 'high' ? 'standard' : 'high'} quality.`}>
-          {quality === 'high' ? 'High detail' : 'Standard detail'}
+        {!mobile && <button className="hall3d-full hall3d-quality" onClick={() => setChosen(quality === 'standard' ? 'high' : 'standard')} aria-label={`Visual quality: ${quality === 'standard' ? 'standard' : 'high'}. Switch to ${quality === 'standard' ? 'high' : 'standard'} quality.`}>
+          {quality === 'standard' ? 'Standard detail' : 'High detail'}
         </button>}
         <button className="hall3d-full" onClick={toggleFull} aria-pressed={full}>
           {full ? '✕ Exit full screen' : '⛶ Full screen'}

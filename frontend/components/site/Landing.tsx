@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { type CSSProperties, startTransition, useEffect, useLayoutEffect, useRef, useState, ViewTransition } from 'react';
+import { type CSSProperties, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, ViewTransition } from 'react';
 import { MovieDetails } from './MovieDetails';
 import { BookingFlow, type DemoChoice } from './BookingFlow';
 import { clearBrowserSteps, useBrowserStep } from './useBrowserStep';
@@ -9,7 +9,8 @@ import { useSeatView } from './useSeatView';
 import { jumpTo } from './SmoothScroll';
 import { useCardTilt } from './useCardTilt';
 import { CoverFlow, centreCover } from './CoverFlow';
-import { curtains, onSoundChange, soundOn, tryStartAudio, whenAudioRuns } from '../sound/sound';
+import { matchesFilm } from './film-search';
+import { curtains, onSoundChange, soundOn, whenAudioRuns } from '../sound/sound';
 
 export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
 export type Availability = { free: number; total: number };
@@ -27,6 +28,10 @@ function useHouseLights() {
     const element = lobby.current;
     if (!element) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { element.style.setProperty('--dim', '0.7'); return; }
+    // Out of sight, its dust, flicker and grain stop (styles.css: data-away):
+    // a running CSS animation costs work on every frame even when off-screen.
+    const watcher = window.IntersectionObserver && new IntersectionObserver(([entry]) => { element.toggleAttribute('data-away', !entry?.isIntersecting); });
+    if (watcher) watcher.observe(element);
     let frame = 0;
     const update = () => {
       frame = 0;
@@ -44,7 +49,7 @@ function useHouseLights() {
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
     update();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => { window.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame); };
+    return () => { watcher?.disconnect(); window.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame); };
   }, []);
   return lobby;
 }
@@ -151,11 +156,12 @@ function useStageCurtain() {
   useEffect(() => {
     if (state !== 'css' || hold) return;
     const began = performance.now();
-    void tryStartAudio().then(allowed => {
-      // Normally audio is ready at once; if it was slow, play the rest of the
-      // opening in step with the curtains rather than all of it late.
+    // The click that opens them also starts the audio device, which can take a
+    // moment (Bluetooth headphones, a busy machine). Whenever it is ready, play
+    // the rest of the opening in step with the curtains.
+    return whenAudioRuns(() => {
       const late = (performance.now() - began) / 1000;
-      if (allowed && late < 1.5) curtains.run(Math.max(0, 0.2 - late), 2.4 - Math.max(0, late - 0.2));
+      if (late < 1.5) curtains.run(Math.max(0, 0.2 - late), 2.4 - Math.max(0, late - 0.2));
     });
   }, [state, hold]);
   useEffect(() => {
@@ -217,6 +223,26 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
   const [upcoming, setUpcoming] = useState<{ id: number; title: string; poster_path: string | null; release_date: string }[]>([]);
   const [upcomingState, setUpcomingState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [upcomingRetry, setUpcomingRetry] = useState(0);
+  // One search box for both lists; it filters as you type.
+  const [search, setSearch] = useState('');
+  const searchBox = useRef<HTMLInputElement>(null);
+  const query = search.trim();
+  const foundShows = useMemo(() => shows.filter(show => matchesFilm(show.name, query)), [shows, query]);
+  const foundUpcoming = useMemo(() => upcoming.filter(movie => matchesFilm(movie.title, query)), [upcoming, query]);
+  const found = movieSection === 'showing' ? foundShows.length : foundUpcoming.length;
+  const clearSearch = () => { setSearch(''); searchBox.current?.focus(); };
+  const openShow = (show: ShowSummary) => openMovie({ id: show.tmdbMovieId, title: show.name, poster: show.moviePosterPath, show, posterName: `poster-show-${show.id}` });
+  const openUpcoming = (movie: (typeof upcoming)[number]) => openMovie({ id: movie.id, title: movie.title, poster: movie.poster_path, release: movie.release_date, posterName: `poster-film-${movie.id}` });
+  /** Nothing in this list: say so, and point to the other list if the film is there. */
+  const noMatch = (elsewhere: number, other: 'showing' | 'upcoming') => (
+    <div className="shows-nomatch">
+      <p>{elsewhere ? <>“{query}” isn&apos;t {other === 'upcoming' ? 'showing yet' : 'in the upcoming list'}.</> : <>No film matches “{query}”.</>}</p>
+      {elsewhere > 0 && <button type="button" className="btn btn-brass" onClick={() => setMovieSection(other)}>
+        {other === 'upcoming' ? `See ${elsewhere === 1 ? 'it' : `${elsewhere} matches`} in Upcoming` : `See ${elsewhere === 1 ? 'it' : `${elsewhere} matches`} in Showing now`}
+      </button>}
+      <button type="button" className="btn btn-outline" onClick={clearSearch}>Clear search</button>
+    </div>
+  );
   const curtain = useStageCurtain();
   const seatTag = useSeatView(lobby, !selectedMovie);
   const showsSection = useRef<HTMLElement>(null);
@@ -311,9 +337,34 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
           <h2 id="shows-title">{movieSection === 'showing' ? 'Showing now' : 'Coming soon'}</h2>
           <p>{movieSection === 'showing' ? 'Demo screenings and simulated payments. Seat counts update as people book.' : 'Upcoming Indian theatrical releases. Dates may change.'}</p>
         </header>
+        <div className="shows-tools">
         <div className="movie-switch" role="group" aria-label="Movie listings" data-active={movieSection}>
           <button type="button" aria-pressed={movieSection === 'showing'} onClick={() => setMovieSection('showing')}>Showing now</button>
           <button type="button" aria-pressed={movieSection === 'upcoming'} onClick={() => setMovieSection('upcoming')}>Upcoming</button>
+        </div>
+        <form className="film-search" role="search" onSubmit={event => {
+          event.preventDefault();
+          // Enter opens the film once the search is down to one.
+          if (!query || found !== 1) return;
+          if (movieSection === 'showing') openShow(foundShows[0]!); else openUpcoming(foundUpcoming[0]!);
+        }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /></svg>
+          <input
+            ref={searchBox}
+            type="search"
+            aria-label="Search films by title"
+            placeholder="Search films"
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            maxLength={80}
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Escape' && search) { event.preventDefault(); setSearch(''); } }}
+          />
+          <span className="film-search-count" role="status">{query ? `${found} ${found === 1 ? 'film' : 'films'}` : ''}</span>
+          {search && <button type="button" aria-label="Clear search" onClick={clearSearch}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg></button>}
+        </form>
         </div>
         <div hidden={movieSection !== 'showing'}>
         {error && <div role="alert" className="notice error">{error} <button onClick={onRetry}>Try again</button></div>}
@@ -321,12 +372,12 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
           <p className="shows-empty">Loading shows…</p>
         ) : shows.length === 0 ? (
           <p className="shows-empty">Nothing is on sale right now. New shows appear here as soon as they open.</p>
-        ) : (
-          <CoverFlow label="Films showing now">
-            {shows.map((show) => {
+        ) : foundShows.length === 0 ? noMatch(foundUpcoming.length, 'upcoming') : (
+          <CoverFlow label="Films showing now" filter={query}>
+            {foundShows.map((show) => {
               return (
                 <article className="show" key={show.id} data-poster={`poster-show-${show.id}`}>
-                  <button className="show-card-link" type="button" aria-label={`View details for ${show.name}`} onClick={() => openMovie({ id: show.tmdbMovieId, title: show.name, poster: show.moviePosterPath, show, posterName: `poster-show-${show.id}` })} />
+                  <button className="show-card-link" type="button" aria-label={`View details for ${show.name}`} onClick={() => openShow(show)} />
                   <div className="show-art">
                     {show.tmdbMovieId && show.moviePosterPath && /^\/[a-zA-Z0-9_.-]+$/.test(show.moviePosterPath)
                       ? <ViewTransition name={`poster-show-${show.id}`} share="poster-morph" default="none"><img className="show-poster" src={`https://image.tmdb.org/t/p/w500${show.moviePosterPath}`} alt="" loading="lazy" /></ViewTransition>
@@ -354,8 +405,9 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
           {upcomingState === 'loading' ? <p className="shows-empty">Loading upcoming movies…</p>
             : upcomingState === 'error' ? <p className="shows-empty">Upcoming movies are temporarily unavailable. <button type="button" className="hall3d-full" onClick={() => setUpcomingRetry(value => value + 1)}>Try again</button></p>
             : upcoming.length === 0 ? <p className="shows-empty">No upcoming movies available right now.</p>
-            : <CoverFlow label="Upcoming films">{upcoming.map(movie => <article className="show" key={movie.id} data-poster={`poster-film-${movie.id}`}>
-              <button className="show-card-link" type="button" aria-label={`View details for ${movie.title}`} onClick={() => openMovie({ id: movie.id, title: movie.title, poster: movie.poster_path, release: movie.release_date, posterName: `poster-film-${movie.id}` })} />
+            : foundUpcoming.length === 0 ? noMatch(foundShows.length, 'showing')
+            : <CoverFlow label="Upcoming films" filter={query}>{foundUpcoming.map(movie => <article className="show" key={movie.id} data-poster={`poster-film-${movie.id}`}>
+              <button className="show-card-link" type="button" aria-label={`View details for ${movie.title}`} onClick={() => openUpcoming(movie)} />
               <div className="show-art">{movie.poster_path && /^\/[a-zA-Z0-9_.-]+$/.test(movie.poster_path)
                 ? <ViewTransition name={`poster-film-${movie.id}`} share="poster-morph" default="none"><img className="show-poster" src={`https://image.tmdb.org/t/p/w500${movie.poster_path}`} alt="" loading="lazy" /></ViewTransition>
                 : <div className="show-art-fallback" aria-hidden="true"><span>kursi</span><b>COMING<br />SOON</b></div>}

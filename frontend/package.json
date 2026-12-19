@@ -8,7 +8,7 @@
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
     "test:visual": "playwright test",
-    "test": "node --test --experimental-strip-types --no-warnings components/hall/seat-layout.test.ts components/seats/seat-grid-nav.test.ts components/site/release-options.test.ts"
+    "test": "node --test --experimental-strip-types --no-warnings components/hall/seat-layout.test.ts components/hall/camera-bounds.test.ts components/hall/quality-governor.test.ts components/seats/seat-grid-nav.test.ts components/site/release-options.test.ts components/site/film-search.test.ts"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

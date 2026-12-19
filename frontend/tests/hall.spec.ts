@@ -96,10 +96,12 @@ test('hovering another chair from a seat view lights its surface and clears on e
   await page.mouse.move(0, 0);
   const before = await warmPixels();
   await page.mouse.move(target!.x, target!.y);
-  await expect.poll(warmPixels).toBeGreaterThan(before + 25);
+  // A lit chair adds thousands of warm pixels. The film grain, new with every
+  // frame, moves a few dozen.
+  await expect.poll(warmPixels).toBeGreaterThan(before + 500);
   await expect(hall.locator('.hall3d-seatbar-info strong')).toHaveText(label, { useInnerText: true });
   await page.mouse.move(0, 0);
-  await expect.poll(async () => Math.abs(await warmPixels() - before)).toBeLessThan(25);
+  await expect.poll(async () => Math.abs(await warmPixels() - before)).toBeLessThan(200);
   await page.mouse.click(target!.x, target!.y);
   await expect(hall.locator('.hall3d-seatbar-info strong')).not.toHaveText(label, { useInnerText: true });
   expect(errors).toEqual([]);

@@ -6,7 +6,7 @@ import { categoryLabel } from './seat-category';
 import { seatScore, type HallLayout } from './seat-layout';
 import type { HallSeat } from './Hall3D';
 
-const COLOR = { available: '#a3232d', best: '#f2b64a', mine: '#d6ed76', taken: '#3d3a3b' };
+const COLOR = { available: '#a52c3b', best: '#f2b64a', mine: '#d6ed76', taken: '#3d3a3b' };
 // The hall is deeper than it is wide; squashing depth keeps the panel short.
 const DEPTH = 0.72;
 const SEAT_W = 0.46;

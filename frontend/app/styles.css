@@ -1447,3 +1447,27 @@ kbd{display:inline-block;min-width:24px;padding:2px 7px;border:1px solid var(--l
 .flow-options-loading i{width:110px;height:50px;border:1px solid var(--line);background:linear-gradient(90deg,var(--house-2),var(--house-3),var(--house-2));background-size:200% 100%}
 @media(prefers-reduced-motion:no-preference){.flow-options-loading i{animation:flow-shimmer 1.3s ease-in-out infinite}}
 @keyframes flow-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
+
+/* ---------- Film search, beside the list switch (Landing.tsx) ---------- */
+.shows-tools{display:flex;flex-wrap:wrap;align-items:stretch;justify-content:space-between;gap:12px 24px;margin-bottom:28px}
+.shows-tools .movie-switch,.shows:has(.coverflow) .shows-tools .movie-switch{margin-bottom:0}
+.shows:has(.coverflow) .shows-tools{margin-bottom:8px}
+.film-search{display:flex;align-items:center;gap:10px;flex:none;width:min(360px,100%);min-width:0;min-height:56px;padding:0 8px 0 16px;border:1px solid var(--line-2);background:#201a18;transition:border-color .18s ease}
+.film-search:hover{border-color:var(--smoke-2)}
+.film-search:focus-within{border-color:var(--brass);outline:1px solid var(--brass)}
+.film-search svg{flex:none;width:20px;height:20px;fill:none;stroke:var(--smoke);stroke-width:1.8;stroke-linecap:round}
+.film-search:focus-within>svg{stroke:var(--brass)}
+.film-search input{flex:1;min-width:0;align-self:stretch;padding:0;border:0;outline:0;background:none;color:var(--beam);font:500 16px/1.2 var(--text);appearance:none}
+.film-search input::placeholder{color:var(--smoke);opacity:1}
+.film-search input::-webkit-search-cancel-button{display:none}
+.film-search-count{flex:none;font-size:13px;color:var(--smoke);font-variant-numeric:tabular-nums}
+.film-search button{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;background:none;cursor:pointer}
+.film-search button:hover svg{stroke:var(--beam)}
+.film-search button:focus-visible{outline:2px solid var(--beam);outline-offset:-2px}
+/* As tall as most of the poster row, so the page doesn't jump while typing. */
+.shows-nomatch{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:12px;min-height:min(60svh,520px);text-align:center}
+.shows-nomatch p{flex:1 0 100%;margin:0 0 8px;font-size:18px;color:var(--beam);overflow-wrap:anywhere}
+@media(max-width:700px){.film-search{width:100%}.shows:has(.coverflow) .shows-tools{padding-bottom:24px}}
+
+/* The hero has scrolled out of view: hold its small looping animations (Landing.tsx). */
+.lobby[data-away] :is(.beam-dust i,.screen-film,.lobby-screen),.lobby[data-away] .lobby-screen::before,.lobby[data-away] .lobby-screen::after{animation-play-state:paused!important}

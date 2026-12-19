@@ -23,6 +23,7 @@
  * CC BY 3.0. Textures from polyhaven.com, CC0.
  */
 
+import type { Governor, Level } from './quality-governor';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Bloom, DepthOfField, EffectComposer, LUT, N8AO, Noise, ToneMapping, Vignette } from '@react-three/postprocessing';
 import { LookupTexture, ToneMappingMode } from 'postprocessing';
@@ -34,7 +35,7 @@ import { film as filmSound } from '../sound/sound';
 export const FILM_URL = '/media/sintel-trailer-480p.mp4';
 export const FILM_CREDIT = 'Film: Sintel trailer © Blender Foundation · CC BY 3.0';
 
-export type Quality = 'standard' | 'high';
+export type Quality = Level['effects'];
 
 /* ------------------------------------------------------------------ textures */
 
@@ -47,11 +48,9 @@ export interface CinemaTextures {
   linenNormal: THREE.Texture;
   /** Seat textures, scaled for seat UVs in metres (see makeSeatModels). */
   seat: {
-    wovenColor: THREE.Texture | null;
-    velvetColor: THREE.Texture | null;
+    fabricColor: THREE.Texture | null;
+    fabricNormal: THREE.Texture;
     leatherColor: THREE.Texture | null;
-    velvetNormal: THREE.Texture;
-    velvetRough: THREE.Texture;
     wovenNormal: THREE.Texture;
     leatherNormal: THREE.Texture;
     leatherRough: THREE.Texture;
@@ -135,14 +134,13 @@ function loadCinemaTextures(): Promise<CinemaTextures> {
     load('linen-normal.jpg', 1 / 0.6),
     load('leather-normal.jpg', 1 / 0.4),
     load('leather-rough.jpg', 1 / 0.4),
-    seatColor('woven', 0.15),
-    seatColor('velvet', 0.2),
+    seatColor('fabric', 0.2),
+    load('seat-fabric-normal.webp', 1 / 0.2),
     seatColor('leather', 0.4),
-  ]).then(([velvetNormal, velvetRough, carpetNormal, carpetRough, linenNormal, leatherNormal, leatherRough, wovenColor, velvetColor, leatherColor]) => {
+  ]).then(([velvetNormal, velvetRough, carpetNormal, carpetRough, linenNormal, leatherNormal, leatherRough, fabricColor, fabricNormal, leatherColor]) => {
     const carpetPattern = makeCarpetPattern();
     carpetPattern.repeat.set(1 / 1.2, 1 / 1.2);
-    // Same images at seat scale: one velvet tile every 20 cm, a tighter weave
-    // for the budget seats' fabric (15 cm), leather grain every 40 cm.
+    // The same linen at clothing scale, for the audience: a tile every 15 cm.
     const at = (texture: THREE.Texture, metres: number) => {
       const copy = texture.clone();
       copy.repeat.set(1 / metres, 1 / metres);
@@ -150,11 +148,9 @@ function loadCinemaTextures(): Promise<CinemaTextures> {
       return copy;
     };
     const seat = {
-      wovenColor,
-      velvetColor,
+      fabricColor,
+      fabricNormal,
       leatherColor,
-      velvetNormal: at(velvetNormal, 0.2),
-      velvetRough: at(velvetRough, 0.2),
       wovenNormal: at(linenNormal, 0.15),
       leatherNormal,
       leatherRough,
@@ -505,33 +501,32 @@ export function SoftReflections({ intensity = 0.08 }: { intensity?: number }) {
 /* ----------------------------------------------------------- quality guard */
 
 /**
- * Steps quality down when the machine can't keep up: if frames average under
- * 40 fps for two 1.5 s windows in a row, call `onSlow`. The first second is
- * ignored (shader compilation stutters), and it only runs while frames are
- * drawn continuously, otherwise "few frames" would just mean "nothing moved".
+ * Feeds the governor (quality-governor.ts) the typical frame time once a
+ * second. The median, so a single hitch while something loads doesn't count,
+ * and nothing during the first second after a change, while shaders compile.
+ * Only runs while frames are drawn continuously: otherwise "few frames" would
+ * just mean "nothing moved".
  */
-export function QualityGuard({ active, onSlow }: { active: boolean; onSlow: () => void }) {
-  const stats = useRef({ warmup: 1, time: 0, frames: 0, strikes: 0 });
+export function QualityGuard({ active, governor, level, onLevel }: { active: boolean; governor: Governor | null; level: number; onLevel: (level: number) => void }) {
+  const stats = useRef({ warmup: 1, time: 0, frames: [] as number[] });
   useEffect(() => {
-    stats.current = { warmup: 1, time: 0, frames: 0, strikes: 0 };
-  }, [active]);
+    stats.current = { warmup: 1, time: 0, frames: [] };
+  }, [active, governor, level]);
   useFrame((_, delta) => {
-    if (!active) return;
+    if (!active || !governor) return;
     const s = stats.current;
     if (s.warmup > 0) {
       s.warmup -= delta;
       return;
     }
     s.time += delta;
-    s.frames++;
-    if (s.time < 1.5) return;
-    s.strikes = s.frames / s.time < 40 ? s.strikes + 1 : 0;
+    s.frames.push(delta * 1000);
+    if (s.time < 1 || s.frames.length < 5) return;
+    const median = s.frames.sort((a, b) => a - b)[s.frames.length >> 1]!;
     s.time = 0;
-    s.frames = 0;
-    if (s.strikes >= 2) {
-      s.strikes = 0;
-      onSlow();
-    }
+    s.frames = [];
+    const next = governor.sample(median);
+    if (next !== level) onLevel(next);
   });
   return null;
 }
@@ -577,14 +572,14 @@ let cinemaGrade: LookupTexture | null = null;
 
 /**
  * Camera-like finishing. "standard" keeps the cheap effects (glow, tone curve,
- * vignette, grain); "high" adds ambient occlusion (soft shadows where seats
- * meet the floor and walls meet the ceiling), 4x anti-aliasing and, from a
- * seat, depth of field focused on the screen.
+ * vignette, grain). "balanced" adds ambient occlusion (soft shadows where seats
+ * meet the floor and walls meet the ceiling). "high" adds 4x anti-aliasing and,
+ * from a seat, depth of field focused on the screen.
  */
 export function CinemaEffects({ quality, compact, focus }: { quality: Quality; compact: boolean; focus: THREE.Vector3 | null }) {
   const effects: ReactElement[] = [];
-  if (quality === 'high')
-    effects.push(<N8AO key="ao" halfRes quality="medium" aoRadius={0.9} distanceFalloff={0.6} intensity={2.4} />);
+  if (quality !== 'standard')
+    effects.push(<N8AO key="ao" halfRes quality={quality === 'high' ? 'medium' : 'performance'} aoRadius={0.9} distanceFalloff={0.6} intensity={2.4} />);
   // Seated, the eye is on the screen: the seat backs a metre away go softly
   // out of focus, like a photo taken from that seat. High quality only.
   if (quality === 'high' && focus)

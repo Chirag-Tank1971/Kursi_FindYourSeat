@@ -42,14 +42,18 @@ const WALL_GIVE = 0.35;
 // Simulation grid (per curtain) and the finer grid that is drawn.
 const NX = 16;
 const NY = 18;
-const COLS = 200;
-const ROWS = 60;
+// Many columns for the folds across; few rows, as cloth only curves gently down its length.
+const COLS = 180;
+const ROWS = 24;
 const FOLDS = 15;
 
 const GRAVITY = 175; // world units/s^2; tuned for a heavy velvet swing
 const AIR = 0.989; // velocity kept per step: velvet is heavy, so swings die out softly
 const STEP = 1 / 120;
 const ITERATIONS = 6;
+const RESTING_ITERATIONS = 3; // enough when only the breeze moves the cloth
+/** Seconds without a pull or a touch before the cloth counts as resting. */
+const SETTLE = 2.5;
 
 // Intro timeline, in seconds.
 const HOLD = 0.45;
@@ -148,7 +152,7 @@ class Drape {
     if (this.span > closed) { this.span = closed; this.spanVelocity = -Math.abs(this.spanVelocity) * 0.15; }
   }
 
-  step(dt: number, time: number, pointer: Pointer, breeze: number) {
+  step(dt: number, time: number, pointer: Pointer, breeze: number, iterations: number) {
     const { pos, prev } = this;
     const g = GRAVITY * dt * dt;
     const speed = Math.hypot(pointer.vx, pointer.vy);
@@ -195,7 +199,7 @@ class Drape {
     }
     const ringGap = this.span / (NX - 1);
     const maxGap = this.fabric / (NX - 1);
-    for (let n = 0; n < ITERATIONS; n++) {
+    for (let n = 0; n < iterations; n++) {
       for (let j = 0; j < NY; j++) {
         for (let i = 0; i < NX; i++) {
           const a = (j * NX + i) * 3;
@@ -272,8 +276,11 @@ function makePileTexture() {
   return texture;
 }
 
+/** Whether this frame is drawn (see Scene). */
+type Pace = { draw: boolean; resting: number; skipped: number };
+
 /** Draws one curtain: the simulated grid, smoothed, with velvet folds on top. */
-function DrapeMesh({ drape, material }: { drape: Drape; material: THREE.Material }) {
+function DrapeMesh({ drape, material, pace }: { drape: Drape; material: THREE.Material; pace: Pace }) {
   const geometry = useMemo(() => {
     const plane = new THREE.PlaneGeometry(1, 1, COLS, ROWS);
     // Per-vertex shade: light can't reach into deep folds (ambient occlusion).
@@ -285,10 +292,28 @@ function DrapeMesh({ drape, material }: { drape: Drape; material: THREE.Material
   const ratio = useMemo(() => new Float32Array(NY * (COLS + 1)), []);
   const segment = useMemo(() => new Float32Array(NX - 1), []);
   const { seed } = drape.spec;
+  // The folds belong to the fabric, so everything about them that depends only
+  // on where a thread sits across the cloth is worked out once, not per frame.
+  const folds = useMemo(() => {
+    const column = () => new Float32Array(COLS + 1);
+    const result = { relief: column(), sway: column(), valley: column(), crown: column() };
+    for (let c = 0; c <= COLS; c++) {
+      const u = c / COLS;
+      const phase = u * FOLDS * Math.PI * 2 + 0.55 * Math.sin(u * 5.3 + seed) + 0.25 * Math.sin(u * 17.1 + seed * 2);
+      const uneven = 0.7 + 0.3 * Math.sin(u * FOLDS * 0.83 + seed * 3) * Math.sin(u * 3.7 + seed);
+      const wave = 0.72 * Math.sin(phase) + 0.28 * Math.sin(2.07 * phase + seed); // -1 valley .. 1 crown
+      result.relief[c] = uneven * wave;
+      result.sway[c] = 0.06 * Math.sin(phase * 0.5);
+      result.valley[c] = Math.pow(Math.max(0, -wave), 1.3);
+      result.crown[c] = 0.55 + 0.45 * Math.pow(Math.max(0, wave * 0.5 + 0.5), 0.6);
+    }
+    return result;
+  }, [seed]);
   const fabricPerSegment = drape.fabric / (NX - 1);
   const foldPitch = drape.fabric / FOLDS;
 
   useFrame(() => {
+    if (!pace.draw) return;
     const p = drape.view;
     // Across each simulated row: smooth curve through the particles.
     for (let j = 0; j < NY; j++) {
@@ -320,41 +345,58 @@ function DrapeMesh({ drape, material }: { drape: Drape; material: THREE.Material
     // Down each column: smooth again, then add the folds.
     const position = geometry.getAttribute('position') as THREE.BufferAttribute;
     const shade = geometry.getAttribute('color') as THREE.BufferAttribute;
+    const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
+    const P = position.array as Float32Array;
+    const S = shade.array as Float32Array;
+    const N = normal.array as Float32Array;
+    const width = COLS + 1;
     for (let r = 0; r <= ROWS; r++) {
       const f = (r / ROWS) * (NY - 1);
       const j = Math.min(NY - 2, Math.floor(f));
       const t = f - j;
-      const j0 = Math.max(0, j - 1);
-      const j3 = Math.min(NY - 1, j + 2);
+      const r0 = Math.max(0, j - 1) * width;
+      const r1 = j * width;
+      const r2 = r1 + width;
+      const r3 = Math.min(NY - 1, j + 2) * width;
       const hang = r / ROWS;
+      const fullness = 0.82 + 0.3 * hang;
+      const fade = 1 - 0.22 * hang; // a little darker towards the floor, away from the downlights
       for (let c = 0; c <= COLS; c++) {
-        const at = (jj: number, axis: number) => rowsX[(jj * (COLS + 1) + c) * 3 + axis];
-        const x = spline(at(j0, 0), at(j, 0), at(j + 1, 0), at(j3, 0), t);
-        const y = spline(at(j0, 1), at(j, 1), at(j + 1, 1), at(j3, 1), t);
-        let z = spline(at(j0, 2), at(j, 2), at(j + 1, 2), at(j3, 2), t);
-        const bunch = ratio[j * (COLS + 1) + c] * (1 - t) + ratio[(j + 1) * (COLS + 1) + c] * t;
-        // Folds belong to the fabric, so they travel with it.
-        const u = c / COLS;
-        const spacing = foldPitch / bunch;
-        const depth = spacing * 0.34 * Math.sqrt(bunch * bunch - 1) + 0.12;
-        const phase = u * FOLDS * Math.PI * 2 + 0.55 * Math.sin(u * 5.3 + seed) + 0.25 * Math.sin(u * 17.1 + seed * 2);
-        const uneven = 0.7 + 0.3 * Math.sin(u * FOLDS * 0.83 + seed * 3) * Math.sin(u * 3.7 + seed);
-        const fullness = 0.82 + 0.3 * hang;
-        const wave = 0.72 * Math.sin(phase) + 0.28 * Math.sin(2.07 * phase + seed); // -1 valley .. 1 crown
-        z += depth * fullness * uneven * wave;
-        const vertex = r * (COLS + 1) + c;
-        position.setXYZ(vertex, x, y + 0.06 * hang * hang * Math.sin(phase * 0.5), z);
-        // Valleys fall nearly black, more so the deeper the folds; the cloth
-        // also darkens a little towards the floor, away from the downlights.
-        const valley = Math.pow(Math.max(0, -wave), 1.3);
-        const occlusion = 1 - valley * Math.min(0.88, 0.45 + depth * 0.5);
-        const light = occlusion * (1 - 0.22 * hang) * (0.55 + 0.45 * Math.pow(Math.max(0, wave * 0.5 + 0.5), 0.6));
-        shade.setXYZ(vertex, light, light, light);
+        const a = (r0 + c) * 3;
+        const b = (r1 + c) * 3;
+        const d = (r2 + c) * 3;
+        const e = (r3 + c) * 3;
+        const bunch = ratio[r1 + c] * (1 - t) + ratio[r2 + c] * t;
+        const depth = (foldPitch / bunch) * 0.34 * Math.sqrt(bunch * bunch - 1) + 0.12;
+        const k = (r * width + c) * 3;
+        P[k] = spline(rowsX[a], rowsX[b], rowsX[d], rowsX[e], t);
+        P[k + 1] = spline(rowsX[a + 1], rowsX[b + 1], rowsX[d + 1], rowsX[e + 1], t) + hang * hang * folds.sway[c];
+        P[k + 2] = spline(rowsX[a + 2], rowsX[b + 2], rowsX[d + 2], rowsX[e + 2], t) + depth * fullness * folds.relief[c];
+        // Valleys fall nearly black, more so the deeper the folds.
+        S[k] = S[k + 1] = S[k + 2] = (1 - folds.valley[c] * Math.min(0.88, 0.45 + depth * 0.5)) * fade * folds.crown[c];
+      }
+    }
+    // Which way each point faces: across its neighbours on the grid. Far
+    // cheaper than three's computeVertexNormals, which visits every triangle.
+    for (let r = 0; r <= ROWS; r++) {
+      const up = (r > 0 ? -width : 0) * 3;
+      const down = (r < ROWS ? width : 0) * 3;
+      for (let c = 0; c <= COLS; c++) {
+        const k = (r * width + c) * 3;
+        const left = k - (c > 0 ? 3 : 0);
+        const right = k + (c < COLS ? 3 : 0);
+        const ux = P[right] - P[left], uy = P[right + 1] - P[left + 1], uz = P[right + 2] - P[left + 2];
+        const vx = P[k + up] - P[k + down], vy = P[k + up + 1] - P[k + down + 1], vz = P[k + up + 2] - P[k + down + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const size = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+        N[k] = nx * size;
+        N[k + 1] = ny * size;
+        N[k + 2] = nz * size;
       }
     }
     position.needsUpdate = true;
     shade.needsUpdate = true;
-    geometry.computeVertexNormals();
+    normal.needsUpdate = true;
   });
 
   return <mesh geometry={geometry} material={material} />;
@@ -374,6 +416,7 @@ function Scene({ controls, intro, hold, onReady, onReveal }: { controls: Control
   holding.current = hold;
   const atEnd = useRef([true, true]);
   useEffect(() => () => curtains.stop(), []);
+  const pace = useMemo<Pace>(() => ({ draw: true, resting: 0, skipped: 0 }), []);
   const lights = useRef<{ base: number; light: THREE.Light }[]>([]);
   const material = useMemo(() => new THREE.MeshPhysicalMaterial({
     // Measured from the photo's curtains: a deep crimson, not a pure red
@@ -405,13 +448,16 @@ function Scene({ controls, intro, hold, onReady, onReveal }: { controls: Control
     for (const { base, light } of lights.current) light.intensity = base * level;
     const introRunning = intro && c.run < HOLD + RUN;
     const before = controls.drapes.map(d => d.span);
-    c.sim += dt;
+    // Resting cloth is simulated at half speed: a faint draught looks the same
+    // a little slower, for half the work.
+    const resting = pace.resting > SETTLE;
+    c.sim += resting ? dt / 2 : dt;
     while (c.sim >= STEP) {
       c.sim -= STEP;
       for (const drape of controls.drapes) {
         const scripted = introRunning ? drape.spec.closed + (drape.spec.open - drape.spec.closed) * railEase((c.run - HOLD) / RUN) : null;
         drape.moveRail(STEP, scripted);
-        drape.step(STEP, c.time, controls.pointer, 0.55);
+        drape.step(STEP, c.time, controls.pointer, 0.55, resting ? RESTING_ITERATIONS : ITERATIONS);
       }
     }
     for (const drape of controls.drapes) drape.blend(c.sim / STEP);
@@ -428,7 +474,19 @@ function Scene({ controls, intro, hold, onReady, onReveal }: { controls: Control
       dt,
     );
     atEnd.current = ends;
+
+    // With nothing but the breeze moving them, 30 drawings a second look the
+    // same as 60 and halve the work; any touch goes straight back to full rate.
+    const moving = introRunning || (pointer.inside && Math.hypot(pointer.vx, pointer.vy) > 0.5)
+      || controls.drapes.some(d => d.dragTarget !== null || Math.abs(d.spanVelocity) > 0.05);
+    pace.resting = moving ? 0 : pace.resting + dt;
+    pace.skipped += delta;
+    pace.draw = pace.resting <= SETTLE || pace.skipped > 0.03;
+    if (pace.draw) pace.skipped = 0;
   });
+  // Drawn by hand (priority 1 turns off the automatic drawing), so a skipped
+  // frame costs nothing: the canvas keeps showing the last one.
+  useFrame(({ gl, scene, camera }) => { if (pace.draw) gl.render(scene, camera); }, 1);
 
   return (
     <>
@@ -441,7 +499,7 @@ function Scene({ controls, intro, hold, onReady, onReveal }: { controls: Control
       {/* Warm spill from the screen, and a faint wash from the auditorium. */}
       <pointLight ref={keep(0.16)} position={[0, 1.1, 7]} decay={0} intensity={0.16} color="#ffd3a6" />
       <directionalLight ref={keep(0.08)} position={[0, -18.9, 16]} intensity={0.08} color="#ff9f70" />
-      {controls.drapes.map(drape => <DrapeMesh key={drape.spec.outer} drape={drape} material={material} />)}
+      {controls.drapes.map(drape => <DrapeMesh key={drape.spec.outer} drape={drape} material={material} pace={pace} />)}
     </>
   );
 }
@@ -517,17 +575,23 @@ export default function StageCurtains({ intro, hold = false, onReady, onReveal, 
 
   // Drag handles sit on each curtain's inner edge and follow the cloth.
   useEffect(() => {
+    if (!visible) return;
     let frame = 0;
+    const placed: number[] = [];
     const follow = () => {
       controls.drapes.forEach((drape, index) => {
         const handle = handles.current[index];
-        if (handle) handle.style.left = `${50 + drape.edgeX()}%`;
+        const x = drape.edgeX();
+        // Moving it makes the browser lay out the page again: skip the breeze's tiny shifts.
+        if (!handle || Math.abs(x - (placed[index] ?? Infinity)) < 0.15) return;
+        placed[index] = x;
+        handle.style.left = `${50 + x}%`;
       });
       frame = requestAnimationFrame(follow);
     };
     frame = requestAnimationFrame(follow);
     return () => cancelAnimationFrame(frame);
-  }, [controls]);
+  }, [controls, visible]);
 
   // Only simulate while the hero is on screen.
   useEffect(() => {
@@ -552,7 +616,7 @@ export default function StageCurtains({ intro, hold = false, onReady, onReveal, 
           <Canvas
             frameloop={visible ? 'always' : 'never'}
             camera={{ fov: FOV, position: [0, 0, CAMERA_Z], near: CAMERA_Z - 20, far: CAMERA_Z + 20 }}
-            dpr={[1, 2]}
+            dpr={[1, 1.5]}
             // No filmic tone mapping: its dark-end curve crushes the green and
             // blue out of deep reds, leaving a flat "pure red" that doesn't
             // match the photo. Colours here are set to land on the photo's own.

@@ -232,22 +232,6 @@ export const film = {
 /* ---------- Stage curtains ---------- */
 
 /**
- * Asks to start audio without a click. Browsers refuse on a first visit, but
- * allow it where the visitor has let the site play sound before (Chrome's
- * media engagement, Safari's per-site setting), so the opening curtains are
- * heard there. Refused is fine: everything just stays silent.
- */
-export async function tryStartAudio(): Promise<boolean> {
-  if (!enabled || !ensureContext()) return false;
-  try {
-    // A refused resume can hang rather than fail: don't wait more than a moment.
-    await Promise.race([context!.resume(), new Promise(resolve => setTimeout(resolve, 300))]);
-  } catch { /* refused */ }
-  film.sync();
-  return context!.state === 'running';
-}
-
-/**
  * Calls `callback` once audio is actually running: now, or whenever the
  * browser lets it start (a click, or a site permission that arrives late).
  * Returns a function that stops waiting.

@@ -12,6 +12,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { makeFabricChair, type ChairSize } from './cinema-chair';
+import { makeRecliner } from './cinema-recliner';
 import { useCinemaTextures, worldUVs } from './cinema-realism';
 import { HALL } from './seat-layout';
 
@@ -31,46 +33,15 @@ function hash(text: string): number {
 /* ---------------------------------------------------------------------- seat */
 
 /**
- * Curve a part around the sitter: the sides come forward (towards -z, the
- * screen) by k * x^2. Normals follow the bend, so the shading stays smooth.
- */
-function bend<T extends THREE.BufferGeometry>(geometry: T, k: number): T {
-  const position = geometry.getAttribute('position');
-  const normal = geometry.getAttribute('normal');
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i);
-    position.setZ(i, position.getZ(i) - k * x * x);
-    // For z' = z - kx^2 the normal is (nx - 2kx*nz, ny, nz), renormalised.
-    const n = new THREE.Vector3(normal.getX(i) - 2 * k * x * normal.getZ(i), normal.getY(i), normal.getZ(i)).normalize();
-    normal.setXYZ(i, n.x, n.y, n.z);
-  }
-  return geometry;
-}
-
-/** A slight dip in the top of the seat cushion, where people sit. */
-function dish<T extends THREE.BufferGeometry>(geometry: T, depth: number, halfWidth: number): T {
-  const position = geometry.getAttribute('position');
-  for (let i = 0; i < position.count; i++) {
-    if (position.getY(i) <= 0) continue;
-    const t = Math.min(1, Math.abs(position.getX(i)) / halfWidth);
-    position.setY(i, position.getY(i) - depth * (1 - t * t));
-  }
-  return geometry;
-}
-
-/**
- * The four seat models, one per price band, each a different real-world kind
- * of cinema chair rather than one chair stretched wider:
+ * The four seat models, one per price band:
  *
- *   classic  (Front / Stalls)  budget chair: thin woven-fabric pads on a
- *                              moulded plastic shell, slim plastic arms
- *   prime    (Standard)        modern chair: dished velvet cushion, curved
- *                              back, separate headrest, metal frame
- *   premium  (Premium)         plush "soft seat": thick cushion, quilted
- *                              channel back, pillow headrest, padded leather arms
- *   recliner (Recliner)        power recliner in leather: stacked back
- *                              pillows, wide upholstered arms with cup holders,
- *                              leg rest raised
+ *   classic  (Front / Stalls)  fabric chair with thin pads
+ *   prime    (Standard)        the same chair, fuller padding
+ *   premium  (Premium)         the same chair, wider and deepest padded
+ *   recliner (Recliner)        leather power recliner with the leg rest out
+ *
+ * The fabric chairs are built in cinema-chair.ts, the recliner in
+ * cinema-recliner.ts.
  *
  * Each model is two meshes: `upholstery` (the part tinted by seat state and
  * the part you click) and `trim` (everything else, in the model's own
@@ -94,127 +65,21 @@ export interface SeatModel {
   trim: THREE.BufferGeometry;
 }
 
-const box = (w: number, h: number, d: number, segments: number, radius: number) =>
-  new RoundedBoxGeometry(w, h, d, segments, radius);
+/** The three fabric chairs: one design, wider and more deeply padded as the price goes up. */
+const FABRIC_CHAIRS: Record<Exclude<SeatKind, 'recliner'>, ChairSize> = {
+  classic: { width: 0.47, back: 0.785, backDepth: 0.085, cushionDepth: 0.1, tilt: 0.17, side: SEAT_SIDE_X.classic, panel: 0.044 },
+  prime: { width: 0.485, back: 0.865, backDepth: 0.12, cushionDepth: 0.135, tilt: 0.17, side: SEAT_SIDE_X.prime, panel: 0.05 },
+  premium: { width: 0.57, back: 0.885, backDepth: 0.155, cushionDepth: 0.17, tilt: 0.2, side: SEAT_SIDE_X.premium, panel: 0.044 },
+};
 
-/** Front / Stalls: the dependable budget chair. */
-function makeClassicSeat(): SeatModel {
-  const tilt = 0.18;
-  const upholstery = merge([
-    dish(box(0.46, 0.08, 0.44, 2, 0.032), 0.01, 0.23).translate(0, 0.44, -0.03),
-    bend(box(0.45, 0.56, 0.07, 2, 0.03), 0.6).rotateX(tilt).translate(0, 0.79, 0.23),
-  ]);
-  const side = (x: number) => box(0.04, 0.6, 0.42, 1, 0.012).translate(x, 0.3, 0.02);
-  const arm = (x: number) => box(0.055, 0.035, 0.4, 1, 0.015).translate(x, 0.63, -0.02);
-  const trim = worldUVs(merge([
-    // Moulded shell behind the back pad and the pan under the seat pad.
-    bend(box(0.5, 0.66, 0.03, 1, 0.012), 0.6).rotateX(tilt).translate(0, 0.8, 0.285),
-    new THREE.BoxGeometry(0.46, 0.03, 0.42).translate(0, 0.385, -0.02),
-    side(-0.26),
-    side(0.26),
-    arm(-0.26),
-    arm(0.26),
-    new THREE.TorusGeometry(0.038, 0.008, 4, 10).rotateX(Math.PI / 2).translate(0.26, 0.655, -0.2),
-  ]));
-  return { upholstery: worldUVs(upholstery), trim };
-}
-
-/** Standard: the modern multiplex chair. */
-function makePrimeSeat(): SeatModel {
-  const tilt = 0.16;
-  const upholstery = merge([
-    dish(box(0.48, 0.13, 0.5, 2, 0.055), 0.018, 0.24).translate(0, 0.45, -0.03),
-    bend(box(0.5, 0.46, 0.14, 2, 0.06), 1.1).rotateX(tilt).translate(0, 0.76, 0.24),
-    bend(box(0.46, 0.22, 0.13, 2, 0.06), 1.1).rotateX(tilt).translate(0, 1.13, 0.3),
-  ]);
-  const arm = (x: number) => box(0.07, 0.06, 0.52, 1, 0.025).translate(x, 0.66, 0);
-  const standard = (x: number) => new THREE.BoxGeometry(0.05, 0.62, 0.5).translate(x, 0.31, 0.03);
-  const foot = (x: number) => new THREE.BoxGeometry(0.09, 0.02, 0.38).translate(x, 0.01, 0.03);
-  const trim = merge([
-    arm(-0.27),
-    arm(0.27),
-    standard(-0.27),
-    standard(0.27),
-    foot(-0.27),
-    foot(0.27),
-    // Cup holder: a ring on the front of the right armrest and its cup well.
-    new THREE.TorusGeometry(0.042, 0.009, 4, 12).rotateX(Math.PI / 2).translate(0.27, 0.69, -0.25),
-    new THREE.CylinderGeometry(0.04, 0.034, 0.08, 8, 1, true).translate(0.27, 0.65, -0.25),
-    // Hard shell behind the backrest (what the row behind sees).
-    bend(new THREE.BoxGeometry(0.5, 0.74, 0.03, 6, 1, 1), 1.1).rotateX(tilt).translate(0, 0.88, 0.335),
-  ]);
-  return { upholstery: worldUVs(upholstery), trim: worldUVs(trim) };
-}
-
-/** Premium: deep, soft, quilted. */
-function makePremiumSeat(): SeatModel {
-  const tilt = 0.2;
-  // Three plump vertical channels, stitched together, curved round the sitter.
-  // Tops stay below a seated head (~1.27 m): taller backs would block the
-  // screen for the row behind more than the audience does.
-  const channels = bend(
-    merge([-0.168, 0, 0.168].map((x) => box(0.17, 0.5, 0.15, 2, 0.065).translate(x, 0, 0))),
-    0.9,
-  );
-  const upholstery = merge([
-    dish(box(0.52, 0.17, 0.54, 2, 0.07), 0.028, 0.26).translate(0, 0.47, -0.05),
-    channels.rotateX(tilt).translate(0, 0.81, 0.26),
-    bend(box(0.44, 0.17, 0.15, 2, 0.075), 0.9).rotateX(tilt).translate(0, 1.15, 0.33),
-  ]);
-  const side = (x: number) => box(0.07, 0.6, 0.62, 1, 0.025).translate(x, 0.3, -0.01);
-  const armPad = (x: number) => box(0.11, 0.08, 0.6, 2, 0.035).translate(x, 0.64, -0.02);
-  const trim = merge([
-    side(-0.295),
-    side(0.295),
-    armPad(-0.29),
-    armPad(0.29),
-    // Upholstered shell behind the back, and the base under the cushion.
-    bend(box(0.58, 0.82, 0.05, 1, 0.02), 0.9).rotateX(tilt).translate(0, 0.86, 0.37),
-    new THREE.BoxGeometry(0.52, 0.36, 0.5).translate(0, 0.2, -0.02),
-    new THREE.TorusGeometry(0.044, 0.01, 4, 12).rotateX(Math.PI / 2).translate(0.29, 0.685, -0.24),
-  ]);
-  return { upholstery: worldUVs(upholstery), trim: worldUVs(trim) };
-}
-
-/** Recliner: a leather power recliner, leg rest up. */
-function makeReclinerSeat(): SeatModel {
-  const tilt = 0.32; // reclined further than the upright chairs
-  // Back: lumbar, middle and head pillows stacked, then tilted back as one.
-  // The top stays below a seated head (~1.27 m), as on real cinema recliners.
-  const back = merge([
-    bend(box(0.56, 0.26, 0.2, 2, 0.085), 0.5).translate(0, 0.13, 0),
-    bend(box(0.56, 0.22, 0.19, 2, 0.08), 0.5).translate(0, 0.37, 0.01),
-    bend(box(0.5, 0.2, 0.19, 2, 0.08), 0.5).translate(0, 0.59, 0.02),
-  ]);
-  const upholstery = merge([
-    dish(box(0.56, 0.19, 0.62, 2, 0.08), 0.02, 0.28).translate(0, 0.47, -0.06),
-    back.rotateX(tilt).translate(0, 0.55, 0.24),
-    // Leg rest, raised: a padded front panel folds down from the seat edge
-    // into the rest, angled slightly down towards the feet (no gap, as on a
-    // real recliner).
-    box(0.54, 0.16, 0.12, 2, 0.05).translate(0, 0.42, -0.38),
-    box(0.54, 0.1, 0.42, 2, 0.045).rotateX(-0.1).translate(0, 0.43, -0.6),
-  ]);
-  const arm = (x: number) => box(0.12, 0.64, 0.86, 2, 0.05).translate(x, 0.32, 0.02);
-  const cup = (x: number) => [
-    new THREE.TorusGeometry(0.042, 0.01, 4, 12).rotateX(Math.PI / 2).translate(x, 0.645, -0.27),
-    new THREE.CylinderGeometry(0.04, 0.035, 0.09, 8, 1, true).translate(x, 0.6, -0.27),
-  ];
-  const trim = merge([
-    arm(-0.33),
-    arm(0.33),
-    ...cup(-0.33),
-    ...cup(0.33),
-    // Base under the seat, the leg-rest mechanism, and the back shell.
-    new THREE.BoxGeometry(0.54, 0.38, 0.6).translate(0, 0.19, -0.04),
-    new THREE.BoxGeometry(0.4, 0.05, 0.34).translate(0, 0.33, -0.56),
-    bend(box(0.6, 0.8, 0.1, 1, 0.04), 0.5).rotateX(tilt).translate(0, 0.83, 0.49),
-  ]);
-  return { upholstery: worldUVs(upholstery), trim: worldUVs(trim) };
-}
-
-export function makeSeatModels(): Record<SeatKind, SeatModel> {
-  return { classic: makeClassicSeat(), prime: makePrimeSeat(), premium: makePremiumSeat(), recliner: makeReclinerSeat() };
+/** `far`: the light versions, for seats beyond a few metres. */
+export function makeSeatModels(far = false): Record<SeatKind, SeatModel> {
+  return {
+    classic: makeFabricChair(FABRIC_CHAIRS.classic, far),
+    prime: makeFabricChair(FABRIC_CHAIRS.prime, far),
+    premium: makeFabricChair(FABRIC_CHAIRS.premium, far),
+    recliner: makeRecliner(far),
+  };
 }
 
 /* --------------------------------------------------------------- row plaques */
