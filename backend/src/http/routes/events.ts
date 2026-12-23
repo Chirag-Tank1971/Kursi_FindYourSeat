@@ -16,7 +16,10 @@ export function eventsRouter(deps: { db: Pool }): Router {
               status, high_demand AS "highDemand", max_seats_per_booking AS "maxSeatsPerBooking",
               tmdb_movie_id AS "tmdbMovieId", movie_poster_path AS "moviePosterPath",
               movie_overview AS "movieOverview", movie_release_date AS "movieReleaseDate"
-       FROM events WHERE status <> 'draft' AND demo_source_event_id IS NULL ORDER BY starts_at`,
+       FROM events
+       -- Only shows you can still book: past and closed ones drop off the list.
+       WHERE status = 'on_sale' AND starts_at > now() AND demo_source_event_id IS NULL
+       ORDER BY starts_at`,
     );
     res.json({ events: rows });
   });

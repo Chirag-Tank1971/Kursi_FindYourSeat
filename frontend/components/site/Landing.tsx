@@ -12,10 +12,27 @@ import { CoverFlow, centreCover } from './CoverFlow';
 import { matchesFilm } from './film-search';
 import { curtains, onSoundChange, soundOn, whenAudioRuns } from '../sound/sound';
 
-export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null };
+export type ShowSummary = { id: string; name: string; venue: string; startsAt: string; status: string; highDemand: boolean; tmdbMovieId?: number | null; moviePosterPath?: string | null; movieOverview?: string | null; movieReleaseDate?: string | null };
 export type Availability = { free: number; total: number };
 
 const day = (value: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-IN', options).format(new Date(value));
+
+/**
+ * The line over a film's title: its release date from TMDB ("Released 17 Dec",
+ * or "Releasing 25 Dec" while it is still to come). The show's own date is
+ * only a demo placeholder; the real date and time are chosen when booking.
+ */
+function releaseLine(show: ShowSummary): { label: string; dateTime: string } {
+  const release = show.movieReleaseDate;
+  if (!release || !/^\d{4}-\d{2}-\d{2}$/.test(release)) {
+    return { label: day(show.startsAt, { weekday: 'short', day: 'numeric', month: 'short' }), dateTime: show.startsAt };
+  }
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const at = `${release}T12:00:00Z`;
+  const thisYear = release.slice(0, 4) === today.slice(0, 4);
+  const date = day(at, { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }), timeZone: 'UTC' });
+  return { label: `${release > today ? 'Releasing' : 'Released'} ${date}`, dateTime: release };
+}
 
 /**
  * The house lights. Scrolling through the lobby dims the room around the
@@ -385,9 +402,7 @@ export function Landing({ shows, availability, loading, error, onRetry, onChoose
                     <span className="show-art-tag">Demo screening</span>
                   </div>
                   <div className="show-content">
-                  <time className="show-date" dateTime={show.startsAt}>
-                    {day(show.startsAt, { weekday: 'short', day: 'numeric', month: 'short' })} · {day(show.startsAt, { hour: 'numeric', minute: '2-digit' })}
-                  </time>
+                  <time className="show-date" dateTime={releaseLine(show).dateTime}>{releaseLine(show).label}</time>
                   <div className="show-main">
                     <h3>{show.name}</h3>
                     <p>{show.venue}</p>

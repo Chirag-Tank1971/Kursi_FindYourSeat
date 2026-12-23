@@ -12,59 +12,90 @@ const responseSchema = z.object({
       overview: z.string().default(''),
       poster_path: z.string().nullable(),
       release_date: z.string().default(''),
+      original_language: z.string().default(''),
     }),
   ),
 });
+type Movie = z.infer<typeof responseSchema>['results'][number];
 
-/** Imports independent fictional screenings; never alters an existing booking or seat. */
+/** How many films the home page shows. */
+const SHOWING = 8;
+const INDIAN = ['hi', 'te', 'ta', 'ml', 'kn', 'mr', 'bn', 'pa', 'gu'];
+
+/**
+ * Some networks (several Indian ISPs among them) reset connections to TMDB
+ * now and then, so each request gets a few tries. TMDB's own errors (4xx)
+ * are returned at once; only dropped connections and 5xx are retried.
+ */
+export async function tmdbFetch(url: URL, token: string, tries = 4): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.status < 500 || attempt >= tries) return response;
+    } catch (error) {
+      if (attempt >= tries) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+  }
+}
+
+/** TMDB's list of films in Indian cinemas now, most popular first. */
+async function nowPlaying(token: string): Promise<Movie[]> {
+  const pages = await Promise.all(
+    [1, 2, 3].map(async (page) => {
+      const url = new URL('https://api.themoviedb.org/3/movie/now_playing');
+      url.search = new URLSearchParams({
+        region: 'IN',
+        language: 'en-US',
+        page: String(page),
+      }).toString();
+      const response = await tmdbFetch(url, token);
+      if (!response.ok) throw new Error(`TMDB request failed (${response.status})`);
+      return responseSchema.parse(await response.json()).results;
+    }),
+  );
+  return [...new Map(pages.flat().map((movie) => [movie.id, movie])).values()];
+}
+
+/**
+ * Indian-language and English films taken in turn, so the list has both;
+ * whichever side runs short, the other fills the rest.
+ */
+export function pickShowing(movies: Movie[], count = SHOWING): Movie[] {
+  const indian = movies.filter((movie) => INDIAN.includes(movie.original_language));
+  const english = movies.filter((movie) => movie.original_language === 'en');
+  const picked: Movie[] = [];
+  for (let i = 0; picked.length < count && (i < indian.length || i < english.length); i++) {
+    for (const movie of [indian[i], english[i]])
+      if (movie && picked.length < count) picked.push(movie);
+  }
+  return picked;
+}
+
+/**
+ * Brings the "Showing now" list up to date with what is in cinemas: adds new
+ * films, gives listed films a screening date in the coming days if theirs has
+ * passed, and closes films that have left cinemas. Bookings and seats are
+ * never changed; a closed film just stops being listed and sold.
+ */
 export async function importMovies(db: Pool, token: string): Promise<number> {
-  // Language and country are useful approximations, not authoritative labels
-  // for an industry. Limit by Indian theatrical release, not streaming dates.
-  const today = new Date();
-  const since = new Date(today.getTime() - 120 * 24 * 60 * 60 * 1000);
-  const date = (value: Date) => value.toISOString().slice(0, 10);
-  const discover = async (country: string, language: string) => {
-    const url = new URL('https://api.themoviedb.org/3/discover/movie');
-    const filters = {
-      region: 'IN',
-      language: 'en-US',
-      page: '1',
-      include_adult: 'false',
-      include_video: 'false',
-      sort_by: 'popularity.desc',
-      with_release_type: '2|3',
-      'release_date.gte': date(since),
-      'release_date.lte': date(today),
-      with_origin_country: country,
-      with_original_language: language,
-    };
-    url.search = new URLSearchParams(filters).toString();
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) throw new Error(`TMDB request failed (${response.status})`);
-    return responseSchema.parse(await response.json()).results;
-  };
-  const [hindi, english] = await Promise.all([discover('IN', 'hi'), discover('US', 'en')]);
-  // Alternate categories and avoid importing the same co-production twice.
-  const movies = [
-    ...new Map(
-      Array.from({ length: 4 }, (_, i) => [hindi[i], english[i]])
-        .flat()
-        .filter((movie): movie is NonNullable<typeof movie> => !!movie)
-        .map((movie) => [movie.id, movie]),
-    ).values(),
-  ];
+  const movies = pickShowing(await nowPlaying(token));
+  // An empty answer is more likely a TMDB hiccup than every cinema closing.
+  if (!movies.length) throw new Error('TMDB returned no films in cinemas');
   const client = await db.connect();
   try {
     await client.query('BEGIN');
     for (const [index, movie] of movies.entries()) {
       const { rows } = await client.query<{ id: string }>(
         `INSERT INTO events (name, venue, starts_at, sale_opens_at, status, tmdb_movie_id, movie_poster_path, movie_overview, movie_release_date)
-         VALUES ($1, 'Kursi Arena, Mumbai', now() + ($2 + 1) * interval '1 day', now() - interval '1 hour', 'on_sale', $3, $4, $5, $6)
-         ON CONFLICT (tmdb_movie_id) DO UPDATE SET movie_poster_path = EXCLUDED.movie_poster_path,
-           movie_overview = EXCLUDED.movie_overview, movie_release_date = EXCLUDED.movie_release_date
+         VALUES ($1, 'Kursi Arena, Mumbai', date_trunc('day', now()) + ($2 + 1) * interval '1 day' + interval '12 hours 30 minutes', now() - interval '1 hour', 'on_sale', $3, $4, $5, $6)
+         ON CONFLICT (tmdb_movie_id) DO UPDATE SET name = EXCLUDED.name, status = 'on_sale',
+           movie_poster_path = EXCLUDED.movie_poster_path, movie_overview = EXCLUDED.movie_overview,
+           movie_release_date = EXCLUDED.movie_release_date,
+           starts_at = CASE WHEN events.starts_at <= now() + interval '1 day' THEN EXCLUDED.starts_at ELSE events.starts_at END
          RETURNING id`,
         [movie.title, index, movie.id, movie.poster_path, movie.overview, movie.release_date],
       );
@@ -79,6 +110,14 @@ export async function importMovies(db: Pool, token: string): Promise<number> {
         [rows[0]!.id, ['A', 'B', 'C', 'D', 'E'], [499900, 349900, 249900, 149900, 99900]],
       );
     }
+    // Films no longer in cinemas (only imported ones; demo screenings made
+    // from them keep their own rows and bookings).
+    await client.query(
+      `UPDATE events SET status = 'closed'
+       WHERE tmdb_movie_id IS NOT NULL AND demo_source_event_id IS NULL
+         AND status = 'on_sale' AND NOT (tmdb_movie_id = ANY($1::int[]))`,
+      [movies.map((movie) => movie.id)],
+    );
     await client.query('COMMIT');
     return movies.length;
   } catch (error) {
@@ -94,7 +133,7 @@ if (require.main === module) {
   if (!config.TMDB_READ_ACCESS_TOKEN) throw new Error('Set TMDB_READ_ACCESS_TOKEN in backend/.env');
   const db = createPool(config, createLogger(config));
   importMovies(db, config.TMDB_READ_ACCESS_TOKEN)
-    .then((count) => process.stdout.write(`Imported ${count} demo screenings.\n`))
+    .then((count) => process.stdout.write(`Showing now: ${count} films in cinemas.\n`))
     .catch((error: unknown) => {
       process.stderr.write(
         `Movie import failed: ${error instanceof Error ? error.message : 'unknown error'}\n`,

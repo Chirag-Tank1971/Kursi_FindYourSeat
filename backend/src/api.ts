@@ -4,6 +4,7 @@ import { createApp } from './http/app';
 import { createPool } from './infra/db';
 import { createLogger } from './infra/logger';
 import { closeRedis, createRedis } from './infra/redis';
+import { importMovies } from './scripts/import-movies';
 
 function main(): void {
   const config = loadConfig();
@@ -39,6 +40,21 @@ function main(): void {
       'kursi api listening',
     );
   });
+
+  // Keep "Showing now" in step with what is in cinemas: on start, then every
+  // 6 hours. Safe to run from several instances at once (it only upserts).
+  const token = config.TMDB_READ_ACCESS_TOKEN;
+  const refreshMovies = () => {
+    if (!token) return;
+    importMovies(db, token)
+      .then((count) => logger.info({ count }, 'showing now refreshed from TMDB'))
+      .catch((err: unknown) => {
+        logger.error({ err }, 'showing now refresh failed, trying again in 2 minutes');
+        setTimeout(refreshMovies, 2 * 60_000).unref();
+      });
+  };
+  refreshMovies();
+  setInterval(refreshMovies, 6 * 60 * 60_000).unref();
 
   /**
    * Graceful shutdown. On deploy or scale-down, Docker sends SIGTERM. We:
