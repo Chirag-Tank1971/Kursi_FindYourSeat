@@ -1,7 +1,7 @@
 import type { Redis } from 'ioredis';
 
 export const seatChannel = (eventId: string) => `seats:{${eventId}}`;
-export const seatVersionKey = (eventId: string) => `seatver:{${eventId}}`;
+const seatVersionKey = (eventId: string) => `seatver:{${eventId}}`;
 
 const publishScript = `
   local version = redis.call('INCR', KEYS[1])

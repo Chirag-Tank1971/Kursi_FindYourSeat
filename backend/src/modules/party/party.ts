@@ -13,9 +13,9 @@ import type { Redis } from 'ioredis';
  * a full snapshot, so a client never has to merge partial updates.
  */
 
-export const PARTY_TTL_SECONDS = 3 * 60 * 60;
+const PARTY_TTL_SECONDS = 3 * 60 * 60;
 /** A member who has not been heard from in this long has left (closed the tab). */
-export const MEMBER_STALE_MS = 35_000;
+const MEMBER_STALE_MS = 35_000;
 export const MAX_PICKS = 12;
 
 /** Colours for members, in join order; distinct on the dark hall and the seat map. */

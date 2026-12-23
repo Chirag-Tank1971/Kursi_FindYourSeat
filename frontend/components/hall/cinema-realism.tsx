@@ -32,7 +32,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { film as filmSound } from '../sound/sound';
 
-export const FILM_URL = '/media/sintel-trailer-480p.mp4';
+const FILM_URL = '/media/sintel-trailer-480p.mp4';
 export const FILM_CREDIT = 'Film: Sintel trailer © Blender Foundation · CC BY 3.0';
 
 export type Quality = Level['effects'];

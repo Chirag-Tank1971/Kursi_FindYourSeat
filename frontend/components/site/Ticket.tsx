@@ -25,7 +25,7 @@ const STATUS: Record<string, { label: string; tone: 'ok' | 'wait' | 'off' }> = {
   REFUNDED: { label: 'Refunded', tone: 'off' },
 };
 
-export function ticketStatus(status: string) {
+function ticketStatus(status: string) {
   return STATUS[status] ?? { label: status.charAt(0) + status.slice(1).toLowerCase().replaceAll('_', ' '), tone: 'off' as const };
 }
 

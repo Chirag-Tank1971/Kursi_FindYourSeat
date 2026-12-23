@@ -43,7 +43,7 @@ export function edge(t: number, size: number) {
 }
 
 /** Quarter circle: 0 at t = 0, 1 at t = 1 (clamped, as rounding can overshoot 1). */
-export const round = (t: number, power = 2) => 1 - Math.sqrt(Math.max(0, 1 - Math.max(0, t) ** power));
+const round = (t: number, power = 2) => 1 - Math.sqrt(Math.max(0, 1 - Math.max(0, t) ** power));
 
 /** A curved sheet over u, v in -1..1, with a shade (0-1) per point. */
 export function sheet(us: number[], vs: number[], at: (u: number, v: number) => { p: [number, number, number]; shade: number }) {

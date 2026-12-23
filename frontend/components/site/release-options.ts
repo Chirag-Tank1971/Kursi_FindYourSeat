@@ -28,14 +28,12 @@ export type ReleaseInfo = {
 export type Format = '2D' | '3D' | 'IMAX' | '4DX';
 export type ReleaseOptions = { languages: string[]; original: string | null; formats: Format[] };
 
-export const LANGUAGE_NAMES: Record<string, string> = {
+const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam',
   mr: 'Marathi', bn: 'Bengali', pa: 'Punjabi', gu: 'Gujarati', or: 'Odia',
   ko: 'Korean', ja: 'Japanese', zh: 'Mandarin', cn: 'Cantonese', es: 'Spanish', fr: 'French',
   de: 'German', it: 'Italian', pt: 'Portuguese', ru: 'Russian', th: 'Thai', id: 'Indonesian', tr: 'Turkish',
 };
-/** Every format any film can have, in the order they are shown. */
-export const FORMATS: Format[] = ['2D', '3D', 'IMAX', '4DX'];
 /** When a film's details can't be loaded. */
 export const FALLBACK: ReleaseOptions = { languages: ['English', 'Hindi'], original: null, formats: ['2D', '3D'] };
 

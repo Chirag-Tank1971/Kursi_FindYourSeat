@@ -35,11 +35,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<BookingStatus, readonly Bookin
 };
 
 /** Statuses in which the booking holds or owns its seats. */
-export const SEAT_HOLDING_STATUSES: readonly BookingStatus[] = [
-  'HELD',
-  'PAYMENT_PENDING',
-  'CONFIRMED',
-];
+const SEAT_HOLDING_STATUSES: readonly BookingStatus[] = ['HELD', 'PAYMENT_PENDING', 'CONFIRMED'];
 
 export function canTransition(from: BookingStatus, to: BookingStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);

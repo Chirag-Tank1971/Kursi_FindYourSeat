@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Cinema } from './CinemaSearch';
 import { indianCities } from './india-locations';
 import { LocationCombobox } from './LocationCombobox';
 import { FALLBACK, FORMAT_NOTES, releaseOptions, type Format, type ReleaseOptions } from './release-options';
 import { useBrowserStep } from './useBrowserStep';
 
+export type Cinema = { id: string; name: string; address: string; city: string };
 export type DemoChoice = { cinema: Cinema; language: string; format: Format; showtime: string };
 const STEPS = ['format', 'location', 'shows'] as const;
 const STEP_LABELS = ['Experience', 'Cinema', 'Showtime'];

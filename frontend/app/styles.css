@@ -207,7 +207,6 @@ img{max-width:100%}
 .shows-head h2,.before h2{margin:0;font:800 clamp(44px,6vw,76px)/.9 var(--display);text-transform:uppercase;letter-spacing:.01em}
 .shows-head p{margin:0;color:var(--smoke)}
 .shows-empty{padding:48px 0;color:var(--smoke);border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0}
-.show-list{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
 .show{display:grid;grid-template-columns:96px minmax(0,1fr) minmax(170px,240px) auto;align-items:center;gap:20px 32px;padding:30px 0;border-top:1px solid var(--line)}
 .show-date{display:grid;grid-template-columns:auto auto;align-items:end;column-gap:8px;line-height:1}
 .show-date b{grid-row:span 2;font:800 60px/.8 var(--display);color:var(--brass)}
@@ -225,14 +224,6 @@ img{max-width:100%}
 .movie-switch button:hover:not([aria-pressed=true]){color:var(--beam);background:rgba(255,255,255,.06)}
 .movie-switch button:focus-visible{outline:2px solid var(--beam);outline-offset:2px}
 .show-main .show-queue{margin-top:6px;font-size:14px;color:var(--brass-2)}
-.show-seats{display:grid;gap:9px}
-.seat-meter{display:block;height:4px;background:rgba(244,238,226,.1);border-radius:2px;overflow:hidden}
-.seat-meter i{display:block;height:100%;background:var(--exit);border-radius:2px;transition:width .6s ease}
-.show-seats-label{font-size:14px;color:var(--smoke)}
-/* The projector beam passes over the list once when it comes into view. */
-.show-list::after{content:'';position:absolute;top:-30%;bottom:-30%;left:-45%;width:38%;pointer-events:none;background:linear-gradient(100deg,transparent,rgba(255,226,180,.11) 45%,rgba(255,226,180,.11) 55%,transparent);transform:skewX(-14deg);opacity:0}
-.show-list.is-lit::after{animation:beam-pass 1.8s cubic-bezier(.3,.1,.3,1) .15s both}
-@keyframes beam-pass{0%{opacity:0;transform:translateX(0) skewX(-14deg)}15%{opacity:1}85%{opacity:1}100%{opacity:0;transform:translateX(420%) skewX(-14deg)}}
 
 /* ---------- Before you book ---------- */
 .before{max-width:1440px;margin:0 auto;padding:clamp(40px,8vh,88px) var(--pad) clamp(72px,12vh,128px)}
@@ -523,7 +514,6 @@ img{max-width:100%}
 
 @media(max-width:900px){
   .show{grid-template-columns:80px minmax(0,1fr);row-gap:16px}
-  .show-seats{grid-column:2}
   .show .btn{grid-column:2;justify-self:start}
   .before{grid-template-columns:1fr}
   .before h2{position:static;max-width:none;text-wrap:balance}
@@ -547,7 +537,7 @@ img{max-width:100%}
   .topbar{padding:0 16px}
   .nav-signup{display:none}
   .show{grid-template-columns:minmax(0,1fr);gap:14px}
-  .show-seats,.show .btn{grid-column:1}
+  .show .btn{grid-column:1}
   .show-date{grid-template-columns:auto auto auto;justify-content:start;align-items:baseline;column-gap:10px}
   .show-date b{grid-row:auto;font-size:40px}
   .seat-panel{padding:18px}
@@ -710,7 +700,6 @@ img{max-width:100%}
 .booking-layout>*,.panel-heading>*,.seat-list{min-width:0}
 .panel-heading{flex-wrap:wrap}
 .panel-heading>div:first-child{flex:1 1 15rem}
-.user-pill{overflow-wrap:anywhere}
 @media(max-width:900px){.panel-heading>div:first-child{flex-basis:auto}}
 @container (max-width:600px){
   .hall3d-tools{justify-content:flex-start;padding:6px 8px}
@@ -721,15 +710,13 @@ img{max-width:100%}
   .hall3d-hint{padding:8px;height:52px}
 }
 @media(max-width:600px){
-  .top-actions,.booking-header,.panel-heading,.step-indicator{flex-wrap:wrap}
+  .top-actions,.booking-header,.panel-heading{flex-wrap:wrap}
   .seat-list{flex-wrap:wrap}
   .booking-layout{grid-template-columns:minmax(0,1fr)}
   .booking-header h1{overflow-wrap:anywhere}
 }
 
 /* Poster-led screenings */
-.show-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;overflow:visible;border:0}
-.show-list::after{display:none}
 .show{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border:1px solid rgba(239,222,195,.13);background:#201a18;min-width:0;transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease}
 .show:hover,.show:focus-within{transform:translateY(-4px);border-color:rgba(210,163,92,.55);box-shadow:0 18px 42px rgba(0,0,0,.24)}
 .show-art{position:relative;aspect-ratio:2/2.65;overflow:hidden;background:#2c2521}
@@ -743,17 +730,10 @@ img{max-width:100%}
 .show-date{display:block;color:var(--brass);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .show-main{flex:1}.show-main h3{font-size:clamp(24px,2vw,32px);line-height:1.05}.show-main p{font-size:14px;line-height:1.5}
 .show .btn{width:100%;margin-top:3px;min-height:48px}
-@media(max-width:1100px){.show-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:800px){.show-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}}
-@media(max-width:480px){.show-list{grid-template-columns:minmax(0,1fr)}.show-art{aspect-ratio:2/2.2}.show-content{padding:20px}}
+@media(max-width:480px){.show-art{aspect-ratio:2/2.2}.show-content{padding:20px}}
 @media(prefers-reduced-motion:reduce){.show,.show-poster{transition:none}.show:hover,.show:focus-within,.show:hover .show-poster{transform:none}}
 
-.movie-dialog{width:min(740px,calc(100% - 32px));max-height:min(85vh,900px);padding:clamp(22px,4vw,42px);border:1px solid var(--line-2);background:#201816;color:var(--beam)}
-.movie-dialog::backdrop{background:rgba(0,0,0,.8)}
-.movie-dialog-head{display:flex;align-items:start;justify-content:space-between;gap:20px}
-.movie-dialog-head h2{margin:8px 0 18px;font:800 clamp(32px,5vw,52px)/1 var(--display);text-transform:uppercase}
 .movie-dialog-kicker{color:var(--brass);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-.movie-dialog-head button{flex:none;width:44px;height:44px;border:1px solid var(--line-2);background:none;color:var(--beam);cursor:pointer}
 .movie-facts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:28px}
 .movie-facts span{padding:7px 10px;border:1px solid var(--line);font-size:13px;color:var(--brass-2)}
 .movie-dialog h3{margin:24px 0 8px;font-size:15px}.movie-dialog p{line-height:1.6;color:var(--smoke);margin:0}
@@ -849,7 +829,7 @@ img{max-width:100%}
   .landing .lobby-room{isolation:isolate}
   .landing .lobby-copy>p{animation:lobby-arrive 650ms 180ms var(--motion-ease) both}
   .landing .lobby-actions{animation:lobby-arrive 650ms 320ms var(--motion-ease) both}
-  .landing .movie-collection:not([hidden]),.landing .upcoming:not([hidden]){animation:collection-arrive 240ms ease both}
+  .landing .upcoming:not([hidden]){animation:collection-arrive 240ms ease both}
 }
 /* ---- Movie cards: rise in as they scroll into view, tilt towards the pointer ----
    The rise uses the individual translate/scale properties, so it never fights
