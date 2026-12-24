@@ -21,7 +21,7 @@ import { SoundToggle } from '../components/sound/SoundToggle';
 // load it only on the booking page and never during the server render.
 const Hall3D = dynamic(() => import('../components/hall/Hall3D'), {
   ssr: false,
-  loading: () => <div className="hall3d hall3d-loading">Setting the stageâ€¦</div>,
+  loading: () => <div className="hall3d hall3d-loading">Setting the stage…</div>,
 });
 
 function VisibleHall({ children, onUnavailable }: { children: ReactNode; onUnavailable: () => void }) {
@@ -401,7 +401,7 @@ export default function Home() {
         ) : event.highDemand && !waiting?.admissionToken && !booking ? (
           <div className="gate">
             <h2>{waiting ? `You're number ${waiting.position} in the queue` : 'This show is popular'}</h2>
-            <p>{waiting ? 'Keep this page open. When itâ€™s your turn, the seat map opens here by itself.' : 'Join the queue and youâ€™ll choose seats when itâ€™s your turn. Your place is kept while this page stays open.'}</p>
+            <p>{waiting ? 'Keep this page open. When it’s your turn, the seat map opens here by itself.' : 'Join the queue and you’ll choose seats when it’s your turn. Your place is kept while this page stays open.'}</p>
             {!waiting && <button className="btn btn-brass" disabled={busy} onClick={join}>Join the queue</button>}
           </div>
         ) : (
@@ -428,7 +428,7 @@ export default function Home() {
                 ))}
               </div>
               {view === '3d' && webgl ? (
-                seats.length === 0 ? <div className="hall3d hall3d-loading">Loading seatsâ€¦</div> : (
+                seats.length === 0 ? <div className="hall3d hall3d-loading">Loading seats…</div> : (
                   <VisibleHall key={event.id} onUnavailable={showSeatList}>
                     <Hall3DBoundary onError={showSeatList}>
                       <Hall3D seats={seats} selectedIds={selected} ownSeatIds={booking?.seats.map((seat) => seat.id) ?? []} canSelect={!booking} maxSeats={event.maxSeatsPerBooking} onToggle={toggle} onGroup={pickGroup} formatPrice={money} showSeat={hallSeat} party={partyRoom.others} onLook={setLooking} />
